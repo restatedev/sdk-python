@@ -1,0 +1,34 @@
+# cargo-deny configuration for the native extension (src/). CI runs
+# `cargo deny check licenses` with it, see .github/workflows/licenses.yml.
+# The Python dependencies are checked by pip-licenses, see [tool.pip-licenses]
+# in pyproject.toml.
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Zlib",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "OpenSSL",
+    "0BSD",
+    # webpki-root-certs: Mozilla's root certificates as data, permissive.
+    # Also allowed in restatedev/restate's deny.toml.
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.8
+
+# cfg_block (a dependency of turso_core) has no `license` field, only a
+# LICENSE file with the Apache-2.0 notice. Pinned to that file's hash, so the
+# clarification stops applying if the file changes.
+[[licenses.clarify]]
+name = "cfg_block"
+expression = "Apache-2.0"
+license-files = [{ path = "LICENSE", hash = 0xc9663a1e }]

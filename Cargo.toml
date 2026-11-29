@@ -2,6 +2,7 @@
 name = "restate-sdk-python-core"
 version = "1.5.5"
 edition = "2021"
+license = "MIT"
 
 [package.metadata.maturin]
 name = "restate_sdk._internal"
