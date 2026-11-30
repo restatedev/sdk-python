@@ -25,7 +25,6 @@ from agents_conversation import ITEMS  # pylint: disable=import-error
 from restate import HarnessEnvironment, sessions
 from restate.agents._conversation import Conversation, answer_once
 from restate.agents._object import AgentObject
-from restate.sessions import _driver
 from support import RESTATE_IMAGE  # pylint: disable=import-error
 
 
@@ -68,10 +67,9 @@ async def harness():
 
 
 async def test_a_model_request_longer_than_the_inactivity_timeout_is_made_once_and_answered(
-    harness: HarnessEnvironment, monkeypatch
+    harness: HarnessEnvironment,
 ):
-    # The attempt heartbeats while the model thinks, faster than the agent's inactivity timeout of a second.
-    monkeypatch.setattr(_driver, "HEARTBEAT_INTERVAL", timedelta(seconds=0.3))
+    # The attempt heartbeats while the model thinks, every third of the agent's inactivity timeout of a second.
     key = str(uuid.uuid4())
     async with httpx2.AsyncClient(timeout=30) as ingress:
         sent = await ingress.post(

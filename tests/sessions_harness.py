@@ -450,18 +450,16 @@ async def test_a_shut_down_attempt_resumes_when_its_call_completes(harness: Harn
     assert n >= 2
 
 
-async def test_work_in_working_keeps_the_attempt_alive(harness: HarnessEnvironment, monkeypatch):
-    # The attempt heartbeats in `ctx.working`: here faster than the object's inactivity timeout of a second, so the
-    # work is done in the first attempt.
-    monkeypatch.setattr(_driver, "HEARTBEAT_INTERVAL", timedelta(seconds=0.3))
+async def test_work_in_working_keeps_the_attempt_alive(harness: HarnessEnvironment):
+    # The attempt heartbeats in `ctx.working`, every third of the object's inactivity timeout of a second, so the work
+    # is done in the first attempt.
     key = str(uuid.uuid4())
     assert await harness.client.object_call(thinks, key=key, arg=None) == 1
 
 
-async def test_local_work_outside_working_is_shut_down_and_restarted(harness: HarnessEnvironment, monkeypatch):
+async def test_local_work_outside_working_is_shut_down_and_restarted(harness: HarnessEnvironment):
     # However quick the heartbeat, none is sent outside `ctx.working`: each attempt is shut down after a second with
     # nothing heard from it, and restarted right away.
-    monkeypatch.setattr(_driver, "HEARTBEAT_INTERVAL", timedelta(seconds=0.3))
     key = str(uuid.uuid4())
     sent = await harness.client.object_send(daydreams, key=key, arg=None)
     for _ in range(300):

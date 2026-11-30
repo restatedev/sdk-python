@@ -160,6 +160,22 @@ async def works_alone(ctx: sessions.SessionContext, kept: bool) -> str:
     return "done"
 
 
+@notes.handler(inactivity_timeout=timedelta(seconds=0.06))
+async def works_alone_timed(ctx: sessions.SessionContext, kept: bool) -> str:
+    """``works_alone``, with an inactivity timeout of its own: 60 ms, so a heartbeat every 20 ms."""
+    return await works_alone(ctx, kept)
+
+
+timed = sessions.SessionObject("Timed", inactivity_timeout=timedelta(seconds=0.06))
+"""An object with an inactivity timeout of its own, which its handlers inherit."""
+
+
+@timed.handler()
+async def works_alone_inherited(ctx: sessions.SessionContext, kept: bool) -> str:
+    """``works_alone``, with the object's inactivity timeout: 60 ms, so a heartbeat every 20 ms."""
+    return await works_alone(ctx, kept)
+
+
 @notes.handler()
 async def works_after_silence(ctx: sessions.SessionContext, args: list[float]) -> str:
     """Is silent for ``args[0]`` seconds, then works in ``ctx.working`` (in ``args[1]`` scopes that follow one another
@@ -641,7 +657,7 @@ async def beats_while_at(gate_: Gate, handler: str, side: RestateSide) -> int:
     running = asyncio.ensure_future(run(notes, handler, side))
     await gate_.reached.wait()
     before = heartbeats(side)
-    await asyncio.sleep(10 * _driver.HEARTBEAT_INTERVAL.total_seconds())
+    await asyncio.sleep(10 * _driver.heartbeat_interval())
     during = heartbeats(side) - before
     gate_.opened.set()
     await running
@@ -650,7 +666,7 @@ async def beats_while_at(gate_: Gate, handler: str, side: RestateSide) -> int:
 
 @pytest.fixture
 def quick_heartbeats(monkeypatch) -> None:
-    monkeypatch.setattr(_driver, "HEARTBEAT_INTERVAL", timedelta(seconds=0.02))
+    monkeypatch.setenv("RESTATE_SESSIONS_HEARTBEAT", "20")
 
 
 async def test_an_attempt_does_not_heartbeat_outside_working(gate: Gate, quick_heartbeats: None):
@@ -730,7 +746,7 @@ async def scheduling(monkeypatch) -> typing.AsyncIterator[Scheduling]:
 @pytest.fixture
 def slow_heartbeats(monkeypatch) -> None:
     # Long enough that the scopes all close before the first beat is due.
-    monkeypatch.setattr(_driver, "HEARTBEAT_INTERVAL", timedelta(seconds=0.2))
+    monkeypatch.setenv("RESTATE_SESSIONS_HEARTBEAT", "200")
 
 
 async def idle_after_scopes(gate_: Gate, side: RestateSide, scheduling: Scheduling) -> tuple[int, int, int]:
@@ -741,7 +757,7 @@ async def idle_after_scopes(gate_: Gate, side: RestateSide, scheduling: Scheduli
     """
     running = asyncio.ensure_future(run(notes, "scopes_then_waits", side))
     await gate_.reached.wait()
-    await asyncio.sleep(10 * _driver.HEARTBEAT_INTERVAL.total_seconds())
+    await asyncio.sleep(10 * _driver.heartbeat_interval())
     seen = (heartbeats(side), scheduling.tasks, scheduling.timers)
     gate_.opened.set()
     await running
@@ -775,7 +791,7 @@ async def test_a_scope_opened_part_way_into_an_interval_of_silence_beats_when_th
 ):
     # Silent for 0.3 s of a 0.4 s interval, then working: the first beat is due at 0.4 s of silence, not 0.4 s after
     # the scope opened (0.7 s), or Restate may hear nothing for nearly two intervals.
-    monkeypatch.setattr(_driver, "HEARTBEAT_INTERVAL", timedelta(seconds=0.4))
+    monkeypatch.setenv("RESTATE_SESSIONS_HEARTBEAT", "400")
     side = RestateSide()
     side.start("kt5", [0.3, 1])
     running = asyncio.ensure_future(run(notes, "works_after_silence", side))
@@ -789,7 +805,7 @@ async def test_a_scope_opened_part_way_into_an_interval_of_silence_beats_when_th
 
 
 async def test_scopes_opened_together_after_a_long_silence_send_one_heartbeat(gate: Gate, monkeypatch):
-    monkeypatch.setattr(_driver, "HEARTBEAT_INTERVAL", timedelta(seconds=0.2))
+    monkeypatch.setenv("RESTATE_SESSIONS_HEARTBEAT", "200")
     side = RestateSide()
     side.start("kt6", [0.3, 3])
     running = asyncio.ensure_future(run(notes, "works_after_silence", side))
@@ -803,9 +819,10 @@ async def test_scopes_opened_together_after_a_long_silence_send_one_heartbeat(ga
 
 
 @pytest.mark.parametrize("value", ["", "abc", "0", "-5", "nan", "inf", "1_0", "1e999"])
-def test_an_invalid_heartbeat_setting_is_the_default(monkeypatch, value: str):
+def test_an_invalid_heartbeat_setting_is_a_third_of_the_inactivity_timeout(monkeypatch, value: str):
     monkeypatch.setenv("RESTATE_SESSIONS_HEARTBEAT", value)
-    assert _driver.heartbeat_interval() == _driver.HEARTBEAT_INTERVAL.total_seconds()
+    assert _driver.heartbeat_interval() == 20.0
+    assert _driver.heartbeat_interval(timedelta(seconds=9)) == 3.0
 
 
 @pytest.mark.parametrize("value,seconds", [("20", 0.02), ("1500", 1.5), (" 250 ", 0.25), ("0.5", 0.0005)])
@@ -814,9 +831,17 @@ def test_the_heartbeat_setting_is_in_milliseconds(monkeypatch, value: str, secon
     assert _driver.heartbeat_interval() == seconds
 
 
-def test_an_unset_heartbeat_setting_is_twenty_seconds(monkeypatch):
+def test_an_unset_heartbeat_setting_is_a_third_of_the_inactivity_timeout(monkeypatch):
     monkeypatch.delenv("RESTATE_SESSIONS_HEARTBEAT", raising=False)
+    # Unset, the timeout is Restate's default: a minute.
     assert _driver.heartbeat_interval() == 20.0
+    assert _driver.heartbeat_interval(timedelta(seconds=9)) == 3.0
+    assert _driver.heartbeat_interval(timedelta(0)) == 20.0
+
+
+def test_the_heartbeat_setting_overrides_the_inactivity_timeout(monkeypatch):
+    monkeypatch.setenv("RESTATE_SESSIONS_HEARTBEAT", "750")
+    assert _driver.heartbeat_interval(timedelta(seconds=9)) == 0.75
 
 
 async def test_the_heartbeat_setting_sets_the_interval_of_an_attempt(gate: Gate, monkeypatch):
@@ -832,12 +857,31 @@ async def test_the_heartbeat_setting_sets_the_interval_of_an_attempt(gate: Gate,
     assert heartbeats(side) >= 3, describe(side)
 
 
-async def test_a_heartbeat_setting_that_is_invalid_leaves_the_default_interval(gate: Gate, monkeypatch):
+async def test_a_handler_heartbeats_every_third_of_its_objects_inactivity_timeout(gate: Gate, monkeypatch):
+    monkeypatch.delenv("RESTATE_SESSIONS_HEARTBEAT", raising=False)
+    side = RestateSide()
+    side.start("kt7", True)
+    running = asyncio.ensure_future(run(timed, "works_alone_inherited", side))
+    await gate.reached.wait()
+    await asyncio.sleep(0.2)
+    gate.opened.set()
+    await running
+    assert heartbeats(side) >= 3, describe(side)
+
+
+async def test_a_heartbeat_setting_that_is_invalid_leaves_a_third_of_the_handlers_inactivity_timeout(
+    gate: Gate, monkeypatch
+):
     monkeypatch.setenv("RESTATE_SESSIONS_HEARTBEAT", "soon")
-    monkeypatch.setattr(_driver, "HEARTBEAT_INTERVAL", timedelta(seconds=0.02))
     side = RestateSide()
     side.start("kt4", True)
-    assert await beats_while_at(gate, "works_alone", side) >= 3, describe(side)
+    # The handler's timeout is 60 ms: a heartbeat every 20 ms, not the 20 s of the default minute.
+    running = asyncio.ensure_future(run(notes, "works_alone_timed", side))
+    await gate.reached.wait()
+    await asyncio.sleep(0.2)
+    gate.opened.set()
+    await running
+    assert heartbeats(side) >= 3, describe(side)
 
 
 async def test_a_read_that_asks_restate_nothing_sees_a_carried_cancellation_too_once(gate: Gate):

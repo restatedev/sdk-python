@@ -370,12 +370,14 @@ class SessionContext(Caller, Sender, Protocol):
         down: it suspends on the calls it waits for, and a new attempt runs the
         handler from the start when one answers (or at once, if it waits for
         none). So a wait of days holds no process, and work cut off that way is
-        done again. Inside it, the attempt sends a heartbeat every 20 seconds,
+        done again. Inside it, the attempt sends a heartbeat every third of the
+        handler's inactivity timeout (20 seconds, for the default minute),
         whatever it waits for: keep a long wait on Restate (a call, a signal)
         out of it. The database's own calls keep the attempt alive by
-        themselves. A deployment that shortens Restate's inactivity timeout
-        must shorten the interval with it: ``RESTATE_SESSIONS_HEARTBEAT`` sets
-        it, in milliseconds.
+        themselves. ``RESTATE_SESSIONS_HEARTBEAT``, in milliseconds, overrides
+        the interval: a timeout set only on the server or through the admin
+        API is not seen by the SDK, so a deployment that shortens it there must
+        set it.
         """
         ...
 

@@ -252,7 +252,14 @@ def _runner(entry: _Entry) -> Callable[..., Awaitable[None]]:
                 "trailers": False,
             }
         )
-        driver = AttemptDriver(vm, send, receive, entry.explicit_cancellation)
+        definition = entry.definition()
+        driver = AttemptDriver(
+            vm,
+            send,
+            receive,
+            entry.explicit_cancellation,
+            handler.inactivity_timeout or (definition.inactivity_timeout if definition is not None else None),
+        )
         try:
             request = await driver.start()
             if request is not None:

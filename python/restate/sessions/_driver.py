@@ -72,25 +72,31 @@ logger = logging.getLogger(__name__)
 
 T = typing.TypeVar("T")
 
-HEARTBEAT_INTERVAL = timedelta(seconds=20)
-"""How often an attempt in ``working`` tells Restate that it makes progress.
-
-Restate shuts down an attempt it heard nothing from for its inactivity timeout
-(a minute, by default). That is the default: the attempt suspends on what it
-waits for (or, waiting for nothing, starts again at once), and a wait of days
-holds no process. Work that must not be cut off (a model request) says so with
-``working``: while any of it runs, the attempt heartbeats, whatever else it
-waits for. A deployment that shortens the timeout must shorten this with it
-(``RESTATE_SESSIONS_HEARTBEAT``, in milliseconds, sets it).
-"""
+DEFAULT_INACTIVITY_TIMEOUT = timedelta(minutes=1)
+"""Restate's inactivity timeout when neither the handler nor its object sets one: the server's default."""
 
 
-def heartbeat_interval() -> float:
-    """The heartbeat interval in seconds: ``RESTATE_SESSIONS_HEARTBEAT`` (milliseconds), or ``HEARTBEAT_INTERVAL``.
+def heartbeat_interval(inactivity_timeout: timedelta | None = None) -> float:
+    """How often an attempt in ``working`` tells Restate that it makes progress, in seconds.
 
-    A value that is not a positive, finite number is ignored.
+    Restate shuts down an attempt it heard nothing from for its inactivity
+    timeout. That is the default: the attempt suspends on what it waits for
+    (or, waiting for nothing, starts again at once), and a wait of days holds
+    no process. Work that must not be cut off (a model request) says so with
+    ``working``: while any of it runs, the attempt heartbeats, whatever else it
+    waits for.
+
+    The interval is ``RESTATE_SESSIONS_HEARTBEAT`` (milliseconds), or else a
+    third of ``inactivity_timeout``, the handler's or its object's
+    (``DEFAULT_INACTIVITY_TIMEOUT`` when neither sets one). A timeout set only
+    on the server or through the admin API is not seen here: a deployment that
+    shortens it there must set the variable. A value of the variable that is
+    not a positive, finite number is ignored.
     """
-    default = HEARTBEAT_INTERVAL.total_seconds()
+    timeout = inactivity_timeout.total_seconds() if inactivity_timeout is not None else 0.0
+    if not (math.isfinite(timeout) and timeout > 0):
+        timeout = DEFAULT_INACTIVITY_TIMEOUT.total_seconds()
+    default = max(timeout / 3, 0.001)
     raw = os.environ.get("RESTATE_SESSIONS_HEARTBEAT", "")
     try:
         millis = float(raw) if "_" not in raw else math.nan
@@ -151,9 +157,16 @@ class AttemptDriver:
     """Drives one attempt over its VM: the input pump, the tick, and the futures of the actions."""
 
     def __init__(
-        self, vm: PyExplicitRecoveryVM, send: Send, receive: ReceiveChannel, explicit_cancellation: bool
+        self,
+        vm: PyExplicitRecoveryVM,
+        send: Send,
+        receive: ReceiveChannel,
+        explicit_cancellation: bool,
+        inactivity_timeout: timedelta | None = None,
     ) -> None:
         self.vm: PyExplicitRecoveryVM = vm
+        # The handler's inactivity timeout, or else its object's: the heartbeats are a third of it.
+        self._inactivity_timeout: timedelta | None = inactivity_timeout
         self._send: Send = send
         self._receive: ReceiveChannel = receive
         self._explicit_cancellation: bool = explicit_cancellation
@@ -188,7 +201,7 @@ class AttemptDriver:
         # The run of scopes now open: its interval, and when its next heartbeat is due.
         self._run_every: float = 0.0
         self._next_beat: float = 0.0
-        # The heartbeat interval, read from the environment on first use.
+        # The heartbeat interval, worked out on first use (see ``heartbeat_interval``).
         self._beat_every: float | None = None
         # When the attempt last wrote to Restate, which restarts Restate's inactivity timer.
         self._wrote_at: float = self._loop.time()
@@ -572,7 +585,7 @@ class AttemptDriver:
 
     @contextlib.asynccontextmanager
     async def working(self) -> AsyncIterator[None]:
-        """Keep the attempt alive while the body runs (see ``HEARTBEAT_INTERVAL``).
+        """Keep the attempt alive while the body runs (see ``heartbeat_interval``).
 
         One heartbeat every interval, from the first scope opening to the last
         closing. The first comes once the attempt has been silent for an
@@ -587,7 +600,7 @@ class AttemptDriver:
         if asyncio.get_running_loop() is not self._loop:
             raise RuntimeError("ctx.working() must be entered on the attempt's own event loop, not another thread's")
         if self._beat_every is None:
-            self._beat_every = heartbeat_interval()
+            self._beat_every = heartbeat_interval(self._inactivity_timeout)
         self._scopes += 1
         if self._scopes == 1:
             self._start_heartbeats(self._beat_every)
