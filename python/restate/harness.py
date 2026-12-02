@@ -12,7 +12,7 @@
 
 import abc
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import threading
 import typing
 import socket
@@ -135,7 +135,7 @@ class RestateContainer(DockerContainer):
 
     log_thread: typing.Optional[threading.Thread] = None
 
-    def __init__(self, image, always_replay, disable_retries):
+    def __init__(self, image, always_replay, disable_retries, env: typing.Optional[typing.Mapping[str, str]] = None):
         super().__init__(image)
         self.with_exposed_ports(8080, 9070)
         self.with_env("RESTATE_LOG_FILTER", "restate=info")
@@ -152,6 +152,10 @@ class RestateContainer(DockerContainer):
         if disable_retries:
             self.with_env("RESTATE_DEFAULT_RETRY_POLICY__MAX_ATTEMPTS", "1")
             self.with_env("RESTATE_DEFAULT_RETRY_POLICY__ON_MAX_ATTEMPTS", "kill")
+
+        # Last, so that they override the defaults above.
+        for name, value in (env or {}).items():
+            self.with_env(name, value)
 
         self.with_kwargs(extra_hosts={"host.docker.internal": "host-gateway"})
         self.waiting_for(
@@ -201,6 +205,8 @@ class TestConfiguration:
     stream_logs: bool = False
     always_replay: bool = False
     disable_retries: bool = False
+    env: typing.Dict[str, str] = field(default_factory=dict)
+    """Environment variables of the restate-server container, over the harness's own."""
 
 
 class RestateTestHarness:
@@ -225,6 +231,7 @@ class RestateTestHarness:
             image=self.config.restate_image,
             always_replay=self.config.always_replay,
             disable_retries=self.config.disable_retries,
+            env=self.config.env,
         ).start(self.config.stream_logs)
         try:
             self._register_sdk()
@@ -291,6 +298,7 @@ def create_restate_container(
     always_replay: bool = False,
     disable_retries: bool = False,
     stream_logs: bool = False,
+    env: typing.Optional[typing.Mapping[str, str]] = None,
 ) -> typing.Generator[RestateContainer, None, None]:
     """
     Creates and starts a Restate container.
@@ -301,11 +309,13 @@ def create_restate_container(
                           on a suspension point. This is useful to hunt non-deterministic bugs
                           that might prevent your code to replay correctly (default is False).
     :param disable_retries: When True, retries are disabled (default is False).
+    :param env: Environment variables of the container, over the harness's own (default is none).
     """
     restate = RestateContainer(
         image=restate_image,
         always_replay=always_replay,
         disable_retries=disable_retries,
+        env=env,
     ).start(stream_logs)
     try:
         yield restate
@@ -340,6 +350,7 @@ async def create_test_harness(
     always_replay: bool = False,
     disable_retries: bool = False,
     journal_value_codec: typing.Optional[JournalValueCodec] = None,
+    env: typing.Optional[typing.Mapping[str, str]] = None,
 ) -> typing.AsyncGenerator[HarnessEnvironment, None]:
     """
     Creates a test harness for running Restate services together with restate-server.
@@ -364,6 +375,7 @@ async def create_test_harness(
     :param disable_retries: When True, retries are disabled (default is False).
     :param journal_value_codec: Optional journal value codec to configure on the ingress client, so
                           it matches a codec configured on the endpoint under test (default is None).
+    :param env: Environment variables of the restate-server container, over the harness's own (default is none).
     """
     with (
         create_restate_container(
@@ -371,6 +383,7 @@ async def create_test_harness(
             always_replay=always_replay,
             disable_retries=disable_retries,
             stream_logs=follow_logs,
+            env=env,
         ) as runtime,
         create_app_server(app) as bind_address,
     ):

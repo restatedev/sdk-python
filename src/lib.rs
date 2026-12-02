@@ -1,7 +1,5 @@
 mod asgi;
 mod explicit_recovery;
-#[cfg(feature = "fake_runtime")]
-mod fake_runtime;
 mod tunnel;
 
 use pyo3::create_exception;
@@ -1153,8 +1151,6 @@ fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m
     )?)?;
     sessions::register(m)?;
-    #[cfg(feature = "fake_runtime")]
-    fake_runtime::register(m)?;
 
     // Set customized error formatter
     set_error_formatter(PythonErrorFormatter);

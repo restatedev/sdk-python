@@ -380,7 +380,7 @@ class _Sql(abc.ABC):
         if vm is not None and vm.state() == "closed":
             # The attempt is over (Restate shut it down, say, while the call waited on the VM in Rust, whose error
             # reaches here only as text): the call failed for that, which the handler must not take for an error of
-            # its own. Tested by sessions_fake_runtime's test_a_database_call_waiting_when_the_attempt_is_shut_down….
+            # its own.
             return SuspendedException()
         refused = isinstance(error, (SqlRefusedException, TypeError, ValueError))
         if refused or self._native.is_usable():
