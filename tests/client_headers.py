@@ -10,6 +10,8 @@
 #
 """Per-call headers are reusable across handlers with different content types."""
 
+from datetime import timedelta
+
 import httpx2
 import pytest
 
@@ -65,3 +67,20 @@ async def test_call_headers_are_preserved(header_name: str | None):
         else [["application/custom"], ["application/custom"]]
     )
     assert (headers, content_types) == (original, expected)
+
+
+@pytest.mark.anyio
+async def test_send_delay_carries_its_unit():
+    queries: list[str] = []
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        queries.append(request.url.query.decode())
+        return httpx2.Response(200, json={"invocationId": "inv_1"})
+
+    async with httpx2.AsyncClient(base_url="http://restate.test", transport=httpx2.MockTransport(respond)) as http:
+        client = Client(http)
+        await client.service_send(text, "hello", send_delay=timedelta(seconds=2))
+        await client.generic_send("echo", "text", b'"hello"', send_delay=timedelta(milliseconds=1500))
+        await client.scope("s").service_send(text, "hello", send_delay=timedelta(seconds=2))
+
+    assert queries == ["delay=2000ms", "delay=1500ms", "delay=2000ms"]
