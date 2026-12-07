@@ -1068,7 +1068,8 @@ class ServerInvocationContext(ObjectContext):
                 func,
                 options.serde,
                 options.max_attempts,
-                options.max_duration,
+                # max_retry_duration is the deprecated name of max_duration.
+                options.max_duration if options.max_duration is not None else options.max_retry_duration,
                 options.initial_retry_interval,
                 options.max_retry_interval,
                 options.retry_interval_factor,

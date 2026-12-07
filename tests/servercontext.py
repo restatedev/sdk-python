@@ -26,6 +26,7 @@ from restate import (
     WorkflowContext,
 )
 from restate.serde import DefaultSerde
+import anyio
 import pytest
 import typing
 
@@ -112,6 +113,30 @@ async def test_retryable_exception():
             await client.service_call(greet, arg="bob")
 
     assert attempts == 2
+
+
+async def test_run_options_deprecated_max_retry_duration_bounds_the_run():
+    greeter = Service("greeter")
+
+    def fails():
+        raise ValueError("Simulated retryable error")
+
+    @greeter.handler(
+        invocation_retry_policy=InvocationRetryPolicy(
+            max_attempts=3,
+            # Something really long to trigger a test timeout, should the run hand
+            # its failure back to the invocation retry policy.
+            initial_interval=timedelta(hours=1),
+        ),
+    )
+    async def greet(ctx: Context, name: str) -> str:
+        await ctx.run_typed("foo", fails, RunOptions(max_retry_duration=timedelta(seconds=1)))
+        return "hi"
+
+    async with simple_harness(greeter) as client:
+        with pytest.raises(HttpError):  # The run gives up with a TerminalError (not a timeout).
+            with anyio.fail_after(30):
+                await client.service_call(greet, arg="bob")
 
 
 async def test_accidentally_wrapped_retryable_exception():
