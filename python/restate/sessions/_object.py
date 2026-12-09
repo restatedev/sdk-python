@@ -732,9 +732,9 @@ class SessionObject(VirtualObject):
             # Attempts are not replayed: each runs from the start, on a VM of its
             # own (see _driver), against the current state, so it may read
             # differently from earlier attempts.
-            registered = VirtualObject.handler(
-                self, name, kind="shared" if view else "exclusive", explicit_recovery=True, **options
-            )(_sdk_handler(entry))
+            registered = VirtualObject.handler(self, name, kind="shared" if view else "exclusive", **options)(
+                _sdk_handler(entry)
+            )
             sdk: Handler[Any, Any] = handler_from_callable(registered)
             sdk.attempt_runner = _runner(entry)
             entries = ENTRIES.of(self)

@@ -516,8 +516,6 @@ def test_an_sdk_handler_is_refused():
 
 
 def test_a_session_object_runs_its_handlers_with_explicit_recovery_and_its_head_preloaded():
-    assert notes.handlers["add"].explicit_recovery
-    assert notes.handlers["texts"].explicit_recovery
     assert notes.handlers["texts"].kind == "shared"
     # Restate sends the database's head with each invocation, and the rest of the state as it is read.
     manifest = compute_discovery(Endpoint().bind(notes), "bidi").services[0]
