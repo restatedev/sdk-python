@@ -21,6 +21,10 @@ workflows:
         - 'docker/setup-qemu-action@v3.7.0'
         - 'restatedev/e2e@v2.3'
         - 'warpbuilds/cache@v1.4.13'
+    '.github/workflows/licenses.yml':
+        - 'actions/checkout@v4.4.0'
+        - 'astral-sh/setup-uv@v5.4.2'
+        - 'embarkstudios/cargo-deny-action@v2.1.1'
     '.github/workflows/pullfrog.yml':
         - 'actions/checkout@v6.1.0'
         - 'astral-sh/setup-uv@v5.4.2'
@@ -147,6 +151,11 @@ dependencies:
         commit: 'sha1-c7c53464625b32c7a7e944ae62b3e17d2b600130'
         owner_id: 5429470
         repo_id: 288487894
+    'embarkstudios/cargo-deny-action@v2.1.1':
+        ref: 'v2.1.1'
+        commit: 'sha1-3c6349835b2b7b196a839186cb8b78e02f7b5f25'
+        owner_id: 44887257
+        repo_id: 228054692
     'enricomi/publish-unit-test-result-action@v2':
         ref: 'v2'
         commit: 'sha1-7622c5bf3d112a72ab4fa3951c2aa5723d8ab92d'

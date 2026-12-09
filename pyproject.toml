@@ -96,3 +96,24 @@ filterwarnings = [
    "ignore:The @wait_container_is_ready decorator is deprecated:DeprecationWarning",
 ]
 anyio_mode = "auto"
+
+# The licenses the Python dependencies may have. CI (.github/workflows/licenses.yml) installs the
+# dependencies of every extra and runs `uvx pip-licenses@5.5.5 --python .venv/bin/python`, which
+# reads this section. A package's license is its SPDX expression if it has one, else its license
+# classifiers, else its License field. Names match exactly (case aside), so a dependency that
+# comes with a license string not listed here fails the check until someone reads it and adds it.
+# The Rust crates are checked against deny.toml.
+[tool.pip-licenses]
+from = "mixed"
+allow-only = """
+MIT; MIT License; MIT-0;
+Apache-2.0; Apache Software License;
+BSD-2-Clause; BSD-3-Clause; BSD License;
+ISC; ISC License (ISCL);
+PSF-2.0; Python Software Foundation License;
+MPL-2.0; Mozilla Public License 2.0 (MPL 2.0);
+Apache-2.0 OR MIT;
+Apache-2.0 OR BSD-2-Clause;
+Apache-2.0 OR BSD-3-Clause;
+MPL-2.0 AND (Apache-2.0 OR MIT);
+"""
