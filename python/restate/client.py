@@ -182,7 +182,7 @@ class Client(RestateClient):
                 endpoint += f"/{_segment(key)}"
             endpoint += f"/{handler}"
             if send and delay is not None:
-                endpoint = endpoint + f"?delay={delay}"
+                endpoint = endpoint + f"?delay={delay}ms"
         else:
             endpoint = service
             if key:
@@ -191,7 +191,7 @@ class Client(RestateClient):
             if send:
                 endpoint += "/send"
                 if delay is not None:
-                    endpoint = endpoint + f"?delay={delay}"
+                    endpoint = endpoint + f"?delay={delay}ms"
         dict_headers = dict(headers) if headers is not None else {}
         if idempotency_key is not None:
             dict_headers["Idempotency-Key"] = idempotency_key
