@@ -1,22 +1,28 @@
+mod asgi;
+mod explicit_recovery;
+mod tunnel;
+
 use pyo3::create_exception;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyNone, PyString};
 use restate_sdk_shared_core::fmt::{set_error_formatter, ErrorFormatter};
 use restate_sdk_shared_core::{
-    AwaitResponse, AwakeableHandle, CallHandle, CoreVM, Error, Header, IdentityVerifier, Input,
-    NonDeterministicChecksOption, NonEmptyValue, NotificationHandle, OnMaxAttempts, ResponseHead,
-    RetryPolicy, RunExitResult, RunHandle, Target, TerminalFailure, UnresolvedFuture, VMOptions,
-    Value, CANCEL_NOTIFICATION_HANDLE, VM,
+    AwaitResponse, AwakeableHandle, CallHandle, CoreVM, Error, Header, IdentityVerifier,
+    ImplicitCancellationOption, Input, NonDeterministicChecksOption, NonEmptyValue,
+    NotificationHandle, OnMaxAttempts, ResponseHead, RetryPolicy, RunExitResult, RunHandle, Target,
+    TerminalFailure, UnresolvedFuture, VMOptions, Value, CANCEL_NOTIFICATION_HANDLE, VM,
 };
 use std::fmt;
 use std::time::{Duration, SystemTime};
+
+mod sessions;
 
 // Current crate version
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // Data model
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 struct PyHeader {
     #[pyo3(get, set)]
@@ -72,7 +78,6 @@ impl From<ResponseHead> for PyResponseHead {
     }
 }
 
-
 type PyNotificationHandle = u32;
 
 #[pyclass]
@@ -81,7 +86,7 @@ struct PyVoid;
 #[pyclass]
 struct PySuspended;
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 struct PyFailure {
     #[pyo3(get, set)]
@@ -113,7 +118,7 @@ impl PyFailure {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 struct PyExponentialRetryConfig {
     #[pyo3(get, set)]
@@ -211,7 +216,7 @@ impl From<PyFailure> for Error {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 struct PyStateKeys {
     #[pyo3(get, set)]
@@ -268,7 +273,7 @@ struct PyDoProgressExecuteRun {
 #[pyclass]
 struct PyDoProgressCancelSignalReceived;
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 pub struct PyUnresolvedFuture {
     inner: UnresolvedFuture,
@@ -371,10 +376,11 @@ struct PyVM {
 #[pymethods]
 impl PyVM {
     #[new]
-    #[pyo3(signature = (headers, disable_payload_checks=false))]
+    #[pyo3(signature = (headers, disable_payload_checks=false, explicit_cancellation=false))]
     fn new(
         headers: Vec<(String, String)>,
         disable_payload_checks: bool,
+        explicit_cancellation: bool,
     ) -> Result<Self, PyVMError> {
         // When a journal value codec is configured, the serialized payloads written to the journal
         // may legitimately differ between attempts (e.g. encryption with a random nonce), so we
@@ -384,6 +390,13 @@ impl PyVM {
                 NonDeterministicChecksOption::PayloadChecksDisabled
             } else {
                 NonDeterministicChecksOption::Enabled
+            },
+            // With explicit cancellation, a cancellation neither fails the handler's awaits nor
+            // cancels its calls: the handler awaits CANCEL_NOTIFICATION_HANDLE and decides.
+            implicit_cancellation: if explicit_cancellation {
+                ImplicitCancellationOption::Disabled
+            } else {
+                VMOptions::default().implicit_cancellation
             },
             ..Default::default()
         };
@@ -468,6 +481,11 @@ impl PyVM {
             Ok(AwaitResponse::CancelSignalReceived) => {
                 Ok(Bound::new(py, PyDoProgressCancelSignalReceived)?.into_any())
             }
+            // The SDK doesn't issue ephemeral commands
+            Ok(AwaitResponse::EphemeralNotificationReady(_)) => Err(PyVMError::from(Error::new(
+                restate_sdk_shared_core::error::codes::INTERNAL,
+                "unexpected ephemeral notification",
+            )))?,
         }
     }
 
@@ -510,44 +528,64 @@ impl PyVM {
         self_.vm.sys_input().map(Into::into).map_err(Into::into)
     }
 
+    #[pyo3(signature = (key, name=None))]
     fn sys_get_state(
         mut self_: PyRefMut<'_, Self>,
         key: String,
+        name: Option<String>,
     ) -> Result<PyNotificationHandle, PyVMError> {
         self_
             .vm
-            .sys_state_get(key, Default::default())
+            .sys_state_get(key, name, Default::default())
             .map(Into::into)
             .map_err(Into::into)
     }
 
+    #[pyo3(signature = (name=None))]
     fn sys_get_state_keys(
         mut self_: PyRefMut<'_, Self>,
+        name: Option<String>,
     ) -> Result<PyNotificationHandle, PyVMError> {
         self_
             .vm
-            .sys_state_get_keys()
+            .sys_state_get_keys(name)
             .map(Into::into)
             .map_err(Into::into)
     }
 
+    #[pyo3(signature = (key, buffer, name=None))]
     fn sys_set_state(
         mut self_: PyRefMut<'_, Self>,
         key: String,
         buffer: &Bound<'_, PyBytes>,
+        name: Option<String>,
     ) -> Result<(), PyVMError> {
         self_
             .vm
-            .sys_state_set(key, buffer.as_bytes().to_vec().into(), Default::default())
+            .sys_state_set(
+                key,
+                buffer.as_bytes().to_vec().into(),
+                name,
+                Default::default(),
+            )
             .map_err(Into::into)
     }
 
-    fn sys_clear_state(mut self_: PyRefMut<'_, Self>, key: String) -> Result<(), PyVMError> {
-        self_.vm.sys_state_clear(key).map_err(Into::into)
+    #[pyo3(signature = (key, name=None))]
+    fn sys_clear_state(
+        mut self_: PyRefMut<'_, Self>,
+        key: String,
+        name: Option<String>,
+    ) -> Result<(), PyVMError> {
+        self_.vm.sys_state_clear(key, name).map_err(Into::into)
     }
 
-    fn sys_clear_all_state(mut self_: PyRefMut<'_, Self>) -> Result<(), PyVMError> {
-        self_.vm.sys_state_clear_all().map_err(Into::into)
+    #[pyo3(signature = (name=None))]
+    fn sys_clear_all_state(
+        mut self_: PyRefMut<'_, Self>,
+        name: Option<String>,
+    ) -> Result<(), PyVMError> {
+        self_.vm.sys_state_clear_all(name).map_err(Into::into)
     }
 
     fn sys_sleep(
@@ -569,7 +607,7 @@ impl PyVM {
             .map_err(Into::into)
     }
 
-    #[pyo3(signature = (service, handler, buffer, key=None, idempotency_key=None, headers=None, scope=None, limit_key=None))]
+    #[pyo3(signature = (service, handler, buffer, key=None, idempotency_key=None, headers=None, scope=None, limit_key=None, name=None))]
     #[allow(clippy::too_many_arguments)]
     fn sys_call(
         mut self_: PyRefMut<'_, Self>,
@@ -581,6 +619,7 @@ impl PyVM {
         headers: Option<Vec<PyHeader>>,
         scope: Option<String>,
         limit_key: Option<String>,
+        name: Option<String>,
     ) -> Result<PyCallHandle, PyVMError> {
         self_
             .vm
@@ -599,14 +638,14 @@ impl PyVM {
                         .collect(),
                 },
                 buffer.as_bytes().to_vec().into(),
-                Default::default(),
+                name,
                 Default::default(),
             )
             .map(Into::into)
             .map_err(Into::into)
     }
 
-    #[pyo3(signature = (service, handler, buffer, key=None, delay=None, idempotency_key=None, headers=None, scope=None, limit_key=None))]
+    #[pyo3(signature = (service, handler, buffer, key=None, delay=None, idempotency_key=None, headers=None, scope=None, limit_key=None, name=None))]
     #[allow(clippy::too_many_arguments)]
     fn sys_send(
         mut self_: PyRefMut<'_, Self>,
@@ -619,6 +658,7 @@ impl PyVM {
         headers: Option<Vec<PyHeader>>,
         scope: Option<String>,
         limit_key: Option<String>,
+        name: Option<String>,
     ) -> Result<PyNotificationHandle, PyVMError> {
         self_
             .vm
@@ -643,7 +683,7 @@ impl PyVM {
                         .expect("Duration since unix epoch cannot fail")
                         + Duration::from_millis(millis)
                 }),
-                Default::default(),
+                name,
                 Default::default(),
             )
             .map(|s| s.invocation_id_notification_handle.into())
@@ -996,13 +1036,19 @@ For further info on error handling, refer to https://docs.restate.dev/develop/py
     }
 }
 
-#[pymodule]
+#[pymodule(gil_used = true)]
 fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
     use tracing_subscriber::EnvFilter;
 
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::from_env("RESTATE_CORE_LOG"))
-        .init();
+    // RESTATE_CORE_LOG controls everything when set. When it is not, the Restate Cloud
+    // tunnel still reports its problems.
+    let filter = match std::env::var("RESTATE_CORE_LOG") {
+        Ok(directives) => EnvFilter::new(directives),
+        Err(_) => EnvFilter::new(
+            "restate_sdk_shared_core::tunnel=info,restate_sdk_shared_core::cloud=warn,restate_sdk_python_core=warn",
+        ),
+    };
+    tracing_subscriber::fmt().with_env_filter(filter).init();
 
     m.add_class::<PyHeader>()?;
     m.add_class::<PyResponseHead>()?;
@@ -1012,6 +1058,7 @@ fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyStateKeys>()?;
     m.add_class::<PySuspended>()?;
     m.add_class::<PyVM>()?;
+    m.add_class::<explicit_recovery::PyExplicitRecoveryVM>()?;
     m.add_class::<PyIdentityVerifier>()?;
     m.add_class::<PyExponentialRetryConfig>()?;
     m.add_class::<PyDoProgressAnyCompleted>()?;
@@ -1021,8 +1068,19 @@ fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyUnresolvedFuture>()?;
     m.add_class::<PyCallHandle>()?;
     m.add_class::<PyRun>()?;
+    m.add_class::<tunnel::PyTunnelEngineOptions>()?;
+    m.add_class::<tunnel::PyTunnelEngine>()?;
+    m.add_class::<tunnel::PyTunnelInfo>()?;
+    m.add_class::<tunnel::PyIngressKey>()?;
+    m.add("ConnectError", m.py().get_type::<tunnel::ConnectError>())?;
+    m.add("INGRESS_KEY_URL", tunnel::INGRESS_KEY_HELP_URL)?;
 
     m.add("VMException", m.py().get_type::<VMException>())?;
+    m.add(
+        "AttemptShutDownException",
+        m.py()
+            .get_type::<explicit_recovery::AttemptShutDownException>(),
+    )?;
     m.add(
         "IdentityKeyException",
         m.py().get_type::<IdentityKeyException>(),
@@ -1036,6 +1094,8 @@ fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
         "CANCEL_NOTIFICATION_HANDLE",
         PyNotificationHandle::from(CANCEL_NOTIFICATION_HANDLE),
     )?;
+
+    sessions::register(m)?;
 
     // Set customized error formatter
     set_error_formatter(PythonErrorFormatter);

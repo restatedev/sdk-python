@@ -205,8 +205,14 @@ class VMWrapper:
     It provides a type-friendly interface to our shared vm.
     """
 
-    def __init__(self, headers: typing.List[typing.Tuple[str, str]], disable_payload_checks: bool = False):
-        self.vm = PyVM(headers, disable_payload_checks)
+    def __init__(
+        self,
+        headers: typing.List[typing.Tuple[str, str]],
+        disable_payload_checks: bool = False,
+        explicit_cancellation: bool = False,
+    ):
+        self.vm = PyVM(headers, disable_payload_checks, explicit_cancellation)
+        self.explicit_cancellation = explicit_cancellation
 
     def get_response_head(self) -> typing.Tuple[int, typing.Iterable[typing.Tuple[str, str]]]:
         """
@@ -345,47 +351,52 @@ class VMWrapper:
         res = PyFailure(output.code, output.message, metadata=metadata)
         self.vm.sys_write_output_failure(res)
 
-    def sys_get_state(self, name) -> int:
+    def sys_get_state(self, name, entry_name: typing.Optional[str] = None) -> int:
         """
         Retrieves a key-value binding.
 
         Args:
             name: The name of the value to be retrieved.
+            entry_name: The name of the journal entry.
 
         Returns:
             The value associated with the given name.
         """
-        return self.vm.sys_get_state(name)
+        return self.vm.sys_get_state(name, entry_name)
 
-    def sys_get_state_keys(self) -> int:
+    def sys_get_state_keys(self, entry_name: typing.Optional[str] = None) -> int:
         """
         Retrieves all keys.
+
+        Args:
+            entry_name: The name of the journal entry.
 
         Returns:
             The state keys
         """
-        return self.vm.sys_get_state_keys()
+        return self.vm.sys_get_state_keys(entry_name)
 
-    def sys_set_state(self, name: str, value: bytes):
+    def sys_set_state(self, name: str, value: bytes, entry_name: typing.Optional[str] = None):
         """
         Sets a key-value binding.
 
         Args:
             name: The name of the value to be set.
             value: The value to be set.
+            entry_name: The name of the journal entry.
 
         Returns:
             None
         """
-        self.vm.sys_set_state(name, value)
+        self.vm.sys_set_state(name, value, entry_name)
 
-    def sys_clear_state(self, name: str):
+    def sys_clear_state(self, name: str, entry_name: typing.Optional[str] = None):
         """Clear the state associated with the given name."""
-        self.vm.sys_clear_state(name)
+        self.vm.sys_clear_state(name, entry_name)
 
-    def sys_clear_all_state(self):
+    def sys_clear_all_state(self, entry_name: typing.Optional[str] = None):
         """Clear the state associated with the given name."""
-        self.vm.sys_clear_all_state()
+        self.vm.sys_clear_all_state(entry_name)
 
     def sys_sleep(self, millis: int, name: typing.Optional[str] = None):
         """Ask to sleep for a given duration"""
@@ -401,10 +412,11 @@ class VMWrapper:
         headers: typing.Optional[typing.List[typing.Tuple[str, str]]] = None,
         scope: typing.Optional[str] = None,
         limit_key: typing.Optional[str] = None,
+        name: typing.Optional[str] = None,
     ):
-        """Call a service"""
+        """Call a service; ``name`` names the call's journal entry"""
         py_headers = [PyHeader(key=h[0], value=h[1]) for h in headers] if headers else None
-        return self.vm.sys_call(service, handler, parameter, key, idempotency_key, py_headers, scope, limit_key)
+        return self.vm.sys_call(service, handler, parameter, key, idempotency_key, py_headers, scope, limit_key, name)
 
     # pylint: disable=too-many-arguments
     def sys_send(
@@ -418,13 +430,17 @@ class VMWrapper:
         headers: typing.Optional[typing.List[typing.Tuple[str, str]]] = None,
         scope: typing.Optional[str] = None,
         limit_key: typing.Optional[str] = None,
+        name: typing.Optional[str] = None,
     ) -> int:
         """
         send an invocation to a service, and return the handle
-        to the promise that will resolve with the invocation id
+        to the promise that will resolve with the invocation id;
+        ``name`` names the send's journal entry
         """
         py_headers = [PyHeader(key=h[0], value=h[1]) for h in headers] if headers else None
-        return self.vm.sys_send(service, handler, parameter, key, delay, idempotency_key, py_headers, scope, limit_key)
+        return self.vm.sys_send(
+            service, handler, parameter, key, delay, idempotency_key, py_headers, scope, limit_key, name
+        )
 
     def sys_run(self, name: str) -> Run:
         """

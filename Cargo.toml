@@ -1,6 +1,6 @@
 [package]
 name = "restate-sdk-python-core"
-version = "1.0.5"
+version = "1.6.0"
 edition = "2021"
 
 [package.metadata.maturin]
@@ -12,6 +12,39 @@ crate-type = ["cdylib"]
 doc = false
 
 [dependencies]
-pyo3 = { version = "0.25.1", features = ["extension-module"] }
+pyo3 = { version = "0.30.1", features = ["extension-module"] }
+pyo3-async-runtimes = { version = "0.30", features = ["tokio-runtime"] }
+tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
-restate-sdk-shared-core = { version = "7.0.3", features = ["request_identity", "sha2_random_seed", "rust_crypto"] }
+# The feature `sql` is the sessions' storage: the SQLite-compatible database kept in an
+# object's state, with its page cache (foyer); `object_store_*`, the object stores its
+# checkpoints may outgrow Restate into (RESTATE_SQL_OBJECT_STORE: S3, GCS, Azure, or a
+# directory); `tunnel` is Restate Cloud's. `aws_lc_rs` is the crypto of all of them (the
+# tunnel's TLS, request identity's signatures), as the object stores' must be aws-lc.
+# 8.7.1: a cancellation resumes an invocation shut down while it waits for a call (sdk-shared-core#120).
+# 8.7.3: SQL calls run where they are polled; compiled statements are shared between the sessions of one
+# schema (sdk-shared-core#121, #123).
+restate-sdk-shared-core = { version = "8.7.4", features = [
+    "request_identity",
+    "sha2_random_seed",
+    "aws_lc_rs",
+    "tunnel",
+    "sql",
+    "object_store_aws",
+    "object_store_gcp",
+    "object_store_azure",
+] }
+
+# ASGI bridge for the tunnel
+bytes = "1.10"
+http = "1.3"
+http-body = "1.0"
+http-body-util = "0.1"
+hyper = { version = "1.8", default-features = false }
+percent-encoding = "2.3"
+tokio = { version = "1.49", default-features = false, features = ["sync", "rt-multi-thread"] }
+tokio-stream = { version = "0.1", default-features = false }
+tokio-util = { version = "0.7", default-features = false }
+
+# Sessions (`src/sessions.rs`): the database's futures, polled on Python's event loop.
+futures = "0.3"

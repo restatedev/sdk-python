@@ -22,7 +22,10 @@ from datetime import timedelta
 
 from restate.retry_policy import InvocationRetryPolicy
 from restate.serde import DefaultSerde, Serde
-from restate.handler import Handler, HandlerIO, ServiceTag, make_handler
+from restate.handler import Handler, HandlerIO, ServiceTag, check_state_preload_options, make_handler
+
+if typing.TYPE_CHECKING:
+    from restate.servable import Servable
 
 I = typing.TypeVar("I")
 O = typing.TypeVar("O")
@@ -68,22 +71,35 @@ class Workflow:
         idempotency_retention (timedelta, optional): The retention duration of idempotent requests to this service.
             NOTE: You can set this field only if you register this service against restate-server >= 1.4,
             otherwise the service discovery will fail.
-        enable_lazy_state (bool, optional): When set to True, lazy state will be enabled for all invocations to this service.
-            NOTE: You can set this field only if you register this service against restate-server >= 1.4,
-            otherwise the service discovery will fail.
+        enable_lazy_state (bool, optional): Deprecated, use `state_preload` instead.
+        state_preload (bool | List[str], optional): Configures which state keys are preloaded ("eager state")
+            at the start of each invocation to this workflow. Can be overridden per handler.
+            - `True`: preload all state (this is the default behavior).
+            - `False`: preload nothing (lazy state).
+            - `["key1", "key2"]`: preload only the listed keys eagerly.
+            NOTE: The list form is supported only by restate-server >= 1.8, otherwise the service discovery will fail.
         ingress_private (bool, optional): When set to True this service, with all its handlers, cannot be invoked from the restate-server
             HTTP and Kafka ingress, but only from other services.
             NOTE: You can set this field only if you register this service against restate-server >= 1.4,
             otherwise the service discovery will fail.
         invocation_retry_policy (InvocationRetryPolicy, optional): Retry policy applied for all invocations to this workflow.
         invocation_context_managers (List[Callable[[], AsyncContextManager[None]]], optional): List of context manager factories that will be applied to each invocation of this workflow.
+        explicit_cancellation (bool, optional): (Preview) Explicit cancellation for all handlers of this workflow:
+            see the handler option of the same name. NOTE: in preview, it might change without notice.
     """
 
     handlers: typing.Dict[str, Handler[typing.Any, typing.Any]]
 
+    def __restate_services__(self) -> typing.Iterable["Servable"]:
+        """What ``restate.app`` serves for this (see ``restate.Servable``): itself.
+
+        A subclass may return what it brings along too: ``(self, *needs)``.
+        """
+        return (self,)
+
     def __init__(
         self,
-        name,
+        name: str,
         description: typing.Optional[str] = None,
         metadata: typing.Optional[typing.Dict[str, str]] = None,
         inactivity_timeout: typing.Optional[timedelta] = None,
@@ -91,11 +107,13 @@ class Workflow:
         journal_retention: typing.Optional[timedelta] = None,
         idempotency_retention: typing.Optional[timedelta] = None,
         enable_lazy_state: typing.Optional[bool] = None,
+        state_preload: typing.Optional[typing.Union[bool, typing.List[str]]] = None,
         ingress_private: typing.Optional[bool] = None,
         invocation_retry_policy: typing.Optional[InvocationRetryPolicy] = None,
         invocation_context_managers: typing.Optional[
             typing.List[typing.Callable[[], typing.AsyncContextManager[None]]]
         ] = None,
+        explicit_cancellation: bool = False,
     ):
         self.service_tag = ServiceTag("workflow", name, description, metadata)
         self.handlers = {}
@@ -103,10 +121,13 @@ class Workflow:
         self.abort_timeout = abort_timeout
         self.journal_retention = journal_retention
         self.idempotency_retention = idempotency_retention
+        check_state_preload_options(state_preload, enable_lazy_state)
         self.enable_lazy_state = enable_lazy_state
+        self.state_preload = state_preload
         self.ingress_private = ingress_private
         self.invocation_retry_policy = invocation_retry_policy
         self.context_managers = invocation_context_managers
+        self.explicit_cancellation = explicit_cancellation
 
     @property
     def name(self):
@@ -128,11 +149,13 @@ class Workflow:
         journal_retention: typing.Optional[timedelta] = None,
         workflow_retention: typing.Optional[timedelta] = None,
         enable_lazy_state: typing.Optional[bool] = None,
+        state_preload: typing.Optional[typing.Union[bool, typing.List[str]]] = None,
         ingress_private: typing.Optional[bool] = None,
         invocation_retry_policy: typing.Optional[InvocationRetryPolicy] = None,
         invocation_context_managers: typing.Optional[
             typing.List[typing.Callable[[], typing.AsyncContextManager[None]]]
         ] = None,
+        explicit_cancellation: bool = False,
     ) -> typing.Callable[[T], T]:
         """
         Mark this handler as a workflow entry point.
@@ -165,14 +188,21 @@ class Workflow:
             workflow_retention: The retention duration for this workflow handler.
                 NOTE: You can set this field only if you register this service against restate-server >= 1.4,
                 otherwise the service discovery will fail.
-            enable_lazy_state: When set to True, lazy state will be enabled for all invocations to this handler.
-                NOTE: You can set this field only if you register this service against restate-server >= 1.4,
-                otherwise the service discovery will fail.
+            enable_lazy_state: Deprecated, use `state_preload` instead.
+            state_preload: Configures which state keys are preloaded ("eager state") at the start of each
+                invocation to this handler. Overrides the value set on the service.
+                - `True`: preload all state (this is the default behavior).
+                - `False`: preload nothing (lazy state).
+                - `["key1", "key2"]`: preload only the listed keys eagerly.
+                NOTE: The list form is supported only by restate-server >= 1.8, otherwise the service discovery will fail.
             ingress_private: When set to True this handler cannot be invoked from the restate-server HTTP and Kafka ingress,
                 but only from other services.
                 NOTE: You can set this field only if you register this service against restate-server >= 1.4,
                 otherwise the service discovery will fail.
             invocation_retry_policy (InvocationRetryPolicy, optional): Retry policy applied for all invocations to this workflow.
+            explicit_cancellation: (Preview) If true, Restate cancelling an invocation neither fails the handler's
+                awaits nor cancels its calls: the handler awaits `restate._preview.cancellation(ctx)` and decides
+                what to stop. NOTE: in preview, it might change without notice.
         """
         return self._add_handler(
             name,
@@ -188,9 +218,11 @@ class Workflow:
             idempotency_retention=None,
             workflow_retention=workflow_retention,
             enable_lazy_state=enable_lazy_state,
+            state_preload=state_preload,
             ingress_private=ingress_private,
             invocation_retry_policy=invocation_retry_policy,
             invocation_context_managers=invocation_context_managers,
+            explicit_cancellation=explicit_cancellation,
         )
 
     def handler(
@@ -206,11 +238,13 @@ class Workflow:
         journal_retention: typing.Optional[timedelta] = None,
         idempotency_retention: typing.Optional[timedelta] = None,
         enable_lazy_state: typing.Optional[bool] = None,
+        state_preload: typing.Optional[typing.Union[bool, typing.List[str]]] = None,
         ingress_private: typing.Optional[bool] = None,
         invocation_retry_policy: typing.Optional[InvocationRetryPolicy] = None,
         invocation_context_managers: typing.Optional[
             typing.List[typing.Callable[[], typing.AsyncContextManager[None]]]
         ] = None,
+        explicit_cancellation: bool = False,
     ) -> typing.Callable[[T], T]:
         """
         Decorator for defining a handler function.
@@ -243,15 +277,22 @@ class Workflow:
             idempotency_retention: The retention duration of idempotent requests to this service.
                 NOTE: You can set this field only if you register this service against restate-server >= 1.4,
                 otherwise the service discovery will fail.
-            enable_lazy_state: When set to True, lazy state will be enabled for all invocations to this handler.
-                NOTE: You can set this field only if you register this service against restate-server >= 1.4,
-                otherwise the service discovery will fail.
+            enable_lazy_state: Deprecated, use `state_preload` instead.
+            state_preload: Configures which state keys are preloaded ("eager state") at the start of each
+                invocation to this handler. Overrides the value set on the service.
+                - `True`: preload all state (this is the default behavior).
+                - `False`: preload nothing (lazy state).
+                - `["key1", "key2"]`: preload only the listed keys eagerly.
+                NOTE: The list form is supported only by restate-server >= 1.8, otherwise the service discovery will fail.
             ingress_private: When set to True this handler cannot be invoked from the restate-server HTTP and Kafka ingress,
                 but only from other services.
                 NOTE: You can set this field only if you register this service against restate-server >= 1.4,
                 otherwise the service discovery will fail.
             invocation_retry_policy (InvocationRetryPolicy, optional): Retry policy applied for all invocations to this handler.
             invocation_context_managers (List[Callable[[], AsyncContextManager[None]]], optional): List of context manager factories that will be applied to each invocation of this handler.
+            explicit_cancellation: (Preview) If true, Restate cancelling an invocation neither fails the handler's
+                awaits nor cancels its calls: the handler awaits `restate._preview.cancellation(ctx)` and decides
+                what to stop. NOTE: in preview, it might change without notice.
         """
         return self._add_handler(
             name,
@@ -267,9 +308,11 @@ class Workflow:
             idempotency_retention,
             None,
             enable_lazy_state,
+            state_preload,
             ingress_private,
             invocation_retry_policy,
             invocation_context_managers,
+            explicit_cancellation=explicit_cancellation,
         )
 
     # pylint: disable=R0914
@@ -288,11 +331,13 @@ class Workflow:
         idempotency_retention: typing.Optional[timedelta] = None,
         workflow_retention: typing.Optional[timedelta] = None,
         enable_lazy_state: typing.Optional[bool] = None,
+        state_preload: typing.Optional[typing.Union[bool, typing.List[str]]] = None,
         ingress_private: typing.Optional[bool] = None,
         invocation_retry_policy: typing.Optional["InvocationRetryPolicy"] = None,
         invocation_context_managers: typing.Optional[
             typing.List[typing.Callable[[], typing.AsyncContextManager[None]]]
         ] = None,
+        explicit_cancellation: bool = False,
     ) -> typing.Callable[[T], T]:
         """
         Decorator for defining a handler function.
@@ -329,9 +374,13 @@ class Workflow:
             workflow_retention: The retention duration for this workflow handler.
                 NOTE: You can set this field only if you register this service against restate-server >= 1.4,
                 otherwise the service discovery will fail.
-            enable_lazy_state: When set to True, lazy state will be enabled for all invocations to this handler.
-                NOTE: You can set this field only if you register this service against restate-server >= 1.4,
-                otherwise the service discovery will fail.
+            enable_lazy_state: Deprecated, use `state_preload` instead.
+            state_preload: Configures which state keys are preloaded ("eager state") at the start of each
+                invocation to this handler. Overrides the value set on the service.
+                - `True`: preload all state (this is the default behavior).
+                - `False`: preload nothing (lazy state).
+                - `["key1", "key2"]`: preload only the listed keys eagerly.
+                NOTE: The list form is supported only by restate-server >= 1.8, otherwise the service discovery will fail.
             ingress_private: When set to True this handler cannot be invoked from the restate-server HTTP and Kafka ingress,
                 but only from other services.
                 NOTE: You can set this field only if you register this service against restate-server >= 1.4,
@@ -342,7 +391,7 @@ class Workflow:
             Callable: The decorated function.
 
         Raises:
-            ValueError: If the handler name is not provided.
+            ValueError: If the handler name is not provided, or a handler with the same name is already registered.
 
         Example:
             @service.handler()
@@ -379,10 +428,14 @@ class Workflow:
                 idempotency_retention=idempotency_retention,
                 workflow_retention=workflow_retention,
                 enable_lazy_state=enable_lazy_state,
+                state_preload=state_preload,
                 ingress_private=ingress_private,
                 invocation_retry_policy=invocation_retry_policy,
                 context_managers=combined_context_managers,
+                explicit_cancellation=explicit_cancellation,
             )
+            if handler.name in self.handlers:
+                raise ValueError(f"Handler {handler.name} already exists in {self.name}")
             self.handlers[handler.name] = handler
             return wrapped
 

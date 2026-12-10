@@ -59,7 +59,7 @@ from restate.handler import Handler, handler_from_callable, invoke_handler
 from restate.serde import BytesSerde, DefaultSerde, Serde
 from restate.server_types import ReceiveChannel, Send
 from restate.types import extract_core_type
-from restate.vm import Failure, Invocation, NotReady, VMWrapper, RunRetryConfig, Suspended  # pylint: disable=line-too-long
+from restate.vm import CANCEL_HANDLE, Failure, Invocation, NotReady, VMWrapper, RunRetryConfig, Suspended  # pylint: disable=line-too-long
 from restate.vm import (
     DoProgressAnyCompleted,
     DoProgressCancelSignalReceived,
@@ -418,9 +418,9 @@ class Tasks:
     """
 
     def __init__(self) -> None:
-        self.tasks: set[asyncio.Future] = set()
+        self.tasks: set[asyncio.Future[Any]] = set()
 
-    def add(self, task: asyncio.Future):
+    def add(self, task: asyncio.Future[Any]) -> None:
         """Add a task to the list."""
         self.tasks.add(task)
 
@@ -534,6 +534,13 @@ class ServerInvocationContext(ObjectContext):
         self.request_finished_event = asyncio.Event()
         self.tasks = Tasks()
         self.extension_data: Dict[str, Any] = {}
+        # Explicit cancellation (preview): this attempt's calls that may be in flight, and the
+        # cancellation's future (the cancel notification can be taken only once).
+        self._calls_in_flight: List[ServerCallDurableFuture[Any]] = []
+        self._cancellation: Optional[ServerDurableFuture[None]] = None
+        # Taking the VM's output and sending it is one step, so that output sent from two tasks (an
+        # annotation's flush, beside the awaits') keeps its order.
+        self._output_lock = asyncio.Lock()
 
     def _encode(self, buffer: bytes) -> bytes:
         """Apply the journal value codec encode step, if a codec is configured."""
@@ -603,17 +610,18 @@ class ServerInvocationContext(ObjectContext):
 
     async def leave(self):
         """Leave the context."""
-        while True:
-            chunk = self.vm.take_output()
-            if not chunk:
-                break
-            await self.send(
-                {
-                    "type": "http.response.body",
-                    "body": chunk,
-                    "more_body": True,
-                }
-            )
+        async with self._output_lock:
+            while True:
+                chunk = self.vm.take_output()
+                if not chunk:
+                    break
+                await self.send(
+                    {
+                        "type": "http.response.body",
+                        "body": chunk,
+                        "more_body": True,
+                    }
+                )
         # ========================================
         # End the connection
         # ========================================
@@ -650,15 +658,16 @@ class ServerInvocationContext(ObjectContext):
 
     async def take_and_send_output(self):
         """Take output from state machine and send it"""
-        output = self.vm.take_output()
-        if output:
-            await self.send(
-                {
-                    "type": "http.response.body",
-                    "body": bytes(output),
-                    "more_body": True,
-                }
-            )
+        async with self._output_lock:
+            output = self.vm.take_output()
+            if output:
+                await self.send(
+                    {
+                        "type": "http.response.body",
+                        "body": bytes(output),
+                        "more_body": True,
+                    }
+                )
 
     async def must_take_notification(self, handle):
         """Take notification, which must be present"""
@@ -710,6 +719,9 @@ class ServerInvocationContext(ObjectContext):
                 self.tasks.add(task)
                 continue
             if isinstance(do_progress_response, DoProgressWaitExternalProgress):
+                # Send what do_progress wrote before blocking: the AwaitingOn message, which tells Restate
+                # what this attempt awaits while it waits, so that Restate may suspend it.
+                await self.take_and_send_output()
                 chunk = await self.receive()
                 if chunk.get("type") == "restate.run_completed":
                     continue
@@ -763,36 +775,75 @@ class ServerInvocationContext(ObjectContext):
                 await self.create_poll_or_cancel_coroutine(SingleUnresolvedFuture(invocation_id_handle))
             return await self.must_take_notification(invocation_id_handle)
 
-        return ServerCallDurableFuture(self, handle, self._create_fetch_result_coroutine(handle, serde), inv_id_factory)
+        future: ServerCallDurableFuture[T] = ServerCallDurableFuture(
+            self, handle, self._create_fetch_result_coroutine(handle, serde), inv_id_factory
+        )
+        if self.vm.explicit_cancellation:
+            self._calls_in_flight = [call for call in self._calls_in_flight if not call.is_completed()]
+            self._calls_in_flight.append(future)
+        return future
+
+    def cancellation(self) -> RestateDurableFuture[None]:
+        """Return a future that completes when Restate cancels this invocation: see restate._preview.cancellation."""
+        self._require_explicit_cancellation("cancellation")
+        if self._cancellation is None:
+
+            async def cancelled() -> None:
+                if not self.vm.is_completed(CANCEL_HANDLE):
+                    await self.create_poll_or_cancel_coroutine(SingleUnresolvedFuture(CANCEL_HANDLE))
+                await self.must_take_notification(CANCEL_HANDLE)
+
+            self._cancellation = ServerDurableFuture(self, CANCEL_HANDLE, cancelled)
+        return self._cancellation
+
+    async def cancel_previous_calls(self) -> List[str]:
+        """Cancel this attempt's calls that are still in flight, and return their invocation ids."""
+        self._require_explicit_cancellation("cancel_previous_calls")
+        calls, self._calls_in_flight = self._calls_in_flight, []
+        cancelled: List[str] = []
+        for call in calls:
+            if not call.is_completed():
+                invocation_id = await call.invocation_id()
+                self.cancel_invocation(invocation_id)
+                cancelled.append(invocation_id)
+        return cancelled
+
+    def _require_explicit_cancellation(self, operation: str) -> None:
+        if not self.vm.explicit_cancellation:
+            raise TerminalError(f"{operation}() needs a handler with explicit_cancellation=True")
 
     def get(
-        self, name: str, serde: Serde[T] = DefaultSerde(), type_hint: Optional[typing.Type[T]] = None
+        self,
+        name: str,
+        serde: Serde[T] = DefaultSerde(),
+        type_hint: Optional[typing.Type[T]] = None,
+        entry_name: Optional[str] = None,
     ) -> Awaitable[Optional[T]]:
-        handle = self.vm.sys_get_state(name)
+        handle = self.vm.sys_get_state(name, entry_name)
         update_restate_context_is_replaying(self.vm)
         if isinstance(serde, DefaultSerde):
             serde = serde.with_maybe_type(type_hint)
         return self.create_future(handle, serde)  # type: ignore
 
-    def state_keys(self) -> Awaitable[List[str]]:
-        handle = self.vm.sys_get_state_keys()
+    def state_keys(self, entry_name: Optional[str] = None) -> Awaitable[List[str]]:
+        handle = self.vm.sys_get_state_keys(entry_name)
         update_restate_context_is_replaying(self.vm)
         return self.create_future(handle)
 
-    def set(self, name: str, value: T, serde: Serde[T] = DefaultSerde()) -> None:
+    def set(self, name: str, value: T, serde: Serde[T] = DefaultSerde(), entry_name: Optional[str] = None) -> None:
         """Set the value associated with the given name."""
         if isinstance(serde, DefaultSerde):
             serde = serde.with_maybe_type(type(value))
         buffer = self._encode(serde.serialize(value))
-        self.vm.sys_set_state(name, bytes(buffer))
+        self.vm.sys_set_state(name, bytes(buffer), entry_name)
         update_restate_context_is_replaying(self.vm)
 
-    def clear(self, name: str) -> None:
-        self.vm.sys_clear_state(name)
+    def clear(self, name: str, entry_name: Optional[str] = None) -> None:
+        self.vm.sys_clear_state(name, entry_name)
         update_restate_context_is_replaying(self.vm)
 
-    def clear_all(self) -> None:
-        self.vm.sys_clear_all_state()
+    def clear_all(self, entry_name: Optional[str] = None) -> None:
+        self.vm.sys_clear_all_state(entry_name)
         update_restate_context_is_replaying(self.vm)
 
     def request(self) -> Request:
@@ -910,6 +961,47 @@ class ServerInvocationContext(ObjectContext):
             self.vm.propose_run_completion_transient(
                 handle, failure=failure, attempt_duration_ms=attempt_duration, config=config
             )
+
+    def open_annotation(self, name: str) -> Optional[int]:
+        """Journal a run named ``name`` that nothing executes or awaits, to time some work in the journal.
+
+        The run starts now, and ends with ``close_annotation``. It is meant for
+        handlers with explicit recovery, which never replay it. Returns its
+        handle, or ``None`` if the attempt has ended.
+        """
+        try:
+            handle = self.vm.sys_run(name).handle
+        except Exception:  # pylint: disable=broad-exception-caught
+            return None
+        # Send the run's command now, rather than at the handler's next await: Restate stores it as it
+        # gets it, and the time it does is when the run started.
+        self._flush_soon()
+        return handle
+
+    def close_annotation(self, handle: int, value: bytes = b"", failure: Optional[str] = None) -> None:
+        """End the run of ``open_annotation``, with ``value``, or with a terminal ``failure``.
+
+        Nothing waits for Restate to store it. Once the attempt has ended, it does nothing.
+        """
+        try:
+            if failure is None:
+                self.vm.propose_run_completion_success(handle, self._encode(value))
+            else:
+                self.vm.propose_run_completion_failure(handle, Failure(code=500, message=failure))
+        except Exception:  # pylint: disable=broad-exception-caught
+            return
+        self._flush_soon()
+
+    def _flush_soon(self) -> None:
+        """Send the VM's output from a task of its own, as soon as the handler yields."""
+
+        async def flush() -> None:
+            try:
+                await self.take_and_send_output()
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass  # the attempt ended: there is nothing to send to
+
+        self.tasks.add(asyncio.ensure_future(flush()))
 
     # pylint: disable=W0236
     # pylint: disable=R0914
@@ -1037,8 +1129,9 @@ class ServerInvocationContext(ObjectContext):
         headers: typing.Dict[str, str] | None = None,
         scope: str | None = None,
         limit_key: str | None = None,
+        entry_name: str | None = None,
     ) -> RestateDurableCallFuture[O] | SendHandle:
-        """Make an RPC call to the given handler"""
+        """Make an RPC call to the given handler, its journal entry named ``entry_name``"""
         parameter = self._encode(input_serde.serialize(input_param))
         if headers is not None:
             headers_kvs = list(headers.items())
@@ -1056,6 +1149,7 @@ class ServerInvocationContext(ObjectContext):
                 headers=headers_kvs,
                 scope=scope,
                 limit_key=limit_key,
+                name=entry_name,
             )
             update_restate_context_is_replaying(self.vm)
             return ServerSendHandle(self, send_handle)
@@ -1069,6 +1163,7 @@ class ServerInvocationContext(ObjectContext):
                 headers=headers_kvs,
                 scope=scope,
                 limit_key=limit_key,
+                name=entry_name,
             )
             update_restate_context_is_replaying(self.vm)
             return ServerSendHandle(self, send_handle)
@@ -1082,6 +1177,7 @@ class ServerInvocationContext(ObjectContext):
             headers=headers_kvs,
             scope=scope,
             limit_key=limit_key,
+            name=entry_name,
         )
         update_restate_context_is_replaying(self.vm)
 
@@ -1180,6 +1276,7 @@ class ServerInvocationContext(ObjectContext):
         headers: typing.Dict[str, str] | None = None,
         scope: str | None = None,
         limit_key: str | None = None,
+        entry_name: str | None = None,
     ) -> RestateDurableCallFuture[bytes]:
         serde = BytesSerde()
         call_handle = self.do_raw_call(
@@ -1193,6 +1290,7 @@ class ServerInvocationContext(ObjectContext):
             headers=headers,
             scope=scope,
             limit_key=limit_key,
+            entry_name=entry_name,
         )
         assert not isinstance(call_handle, SendHandle)
         return call_handle
@@ -1208,6 +1306,7 @@ class ServerInvocationContext(ObjectContext):
         headers: typing.Dict[str, str] | None = None,
         scope: str | None = None,
         limit_key: str | None = None,
+        entry_name: str | None = None,
     ) -> SendHandle:
         serde = BytesSerde()
         send_handle = self.do_raw_call(
@@ -1223,6 +1322,7 @@ class ServerInvocationContext(ObjectContext):
             headers=headers,
             scope=scope,
             limit_key=limit_key,
+            entry_name=entry_name,
         )
         assert isinstance(send_handle, SendHandle)
         return send_handle
