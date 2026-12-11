@@ -906,6 +906,18 @@ class ServerInvocationContext(ObjectContext):
         retry_interval_factor: Optional[float] = None,
     ) -> None:
         """Create a coroutine to poll the handle."""
+        max_duration_ms = None if max_duration is None else int(max_duration.total_seconds() * 1000)
+        initial_retry_interval_ms = (
+            None if initial_retry_interval is None else int(initial_retry_interval.total_seconds() * 1000)
+        )
+        max_retry_interval_ms = None if max_retry_interval is None else int(max_retry_interval.total_seconds() * 1000)
+        config = RunRetryConfig(
+            max_attempts=max_attempts,
+            max_duration=max_duration_ms,
+            initial_interval=initial_retry_interval_ms,
+            max_interval=max_retry_interval_ms,
+            interval_factor=retry_interval_factor,
+        )
         start = time.time()
         try:
             if inspect.iscoroutinefunction(action):
@@ -927,14 +939,21 @@ class ServerInvocationContext(ObjectContext):
             failure = Failure(code=r.status_code, message=r.message)
             end = time.time()
             attempt_duration = int((end - start) * 1000)
-            self.vm.propose_run_completion_transient_with_delay_override(
-                handle,
-                failure,
-                attempt_duration_ms=attempt_duration,
-                delay_override=r.retry_after,
-                max_retry_attempts_override=max_attempts,
-                max_retry_duration_override=max_duration,
-            )
+            if r.retry_after is not None:
+                # Explicit retry delay: a fixed delay, bounded by max_attempts/max_duration if set.
+                self.vm.propose_run_completion_transient_with_delay_override(
+                    handle,
+                    failure,
+                    attempt_duration_ms=attempt_duration,
+                    delay_override=r.retry_after,
+                    max_retry_attempts_override=max_attempts,
+                    max_retry_duration_override=max_duration,
+                )
+            else:
+                # No retry delay: follow the retry policy of the RunOptions, as for any other error.
+                self.vm.propose_run_completion_transient(
+                    handle, failure=failure, attempt_duration_ms=attempt_duration, config=config
+                )
         except asyncio.CancelledError as e:
             raise e from None
         except SdkInternalBaseException as e:
@@ -944,20 +963,6 @@ class ServerInvocationContext(ObjectContext):
             end = time.time()
             attempt_duration = int((end - start) * 1000)
             failure = Failure(code=500, message=repr(e), stacktrace="".join(traceback.format_exception(e)))
-            max_duration_ms = None if max_duration is None else int(max_duration.total_seconds() * 1000)
-            initial_retry_interval_ms = (
-                None if initial_retry_interval is None else int(initial_retry_interval.total_seconds() * 1000)
-            )
-            max_retry_interval_ms = (
-                None if max_retry_interval is None else int(max_retry_interval.total_seconds() * 1000)
-            )
-            config = RunRetryConfig(
-                max_attempts=max_attempts,
-                max_duration=max_duration_ms,
-                initial_interval=initial_retry_interval_ms,
-                max_interval=max_retry_interval_ms,
-                interval_factor=retry_interval_factor,
-            )
             self.vm.propose_run_completion_transient(
                 handle, failure=failure, attempt_duration_ms=attempt_duration, config=config
             )
