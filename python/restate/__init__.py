@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 import typing
 
 from restate.server_types import RestateAppT
-from restate.types import HarnessEnvironment
+from restate.types import DEFAULT_RESTATE_IMAGE, HarnessEnvironment
 
 from .service import Service
 from .object import VirtualObject
@@ -50,7 +50,7 @@ from .serving import serve
 from .logging import getLogger, RestateLoggingFilter
 
 try:
-    from .harness import create_test_harness, test_harness  # type: ignore
+    from .harness import create_test_harness, simple_harness, test_harness  # type: ignore
 except ImportError:
     # we don't have the appropriate dependencies installed
 
@@ -59,7 +59,7 @@ except ImportError:
     def create_test_harness(
         app: RestateAppT,
         follow_logs: bool = False,
-        restate_image: str = "docker.io/restatedev/restate:latest",
+        restate_image: str = DEFAULT_RESTATE_IMAGE,
         always_replay: bool = False,
         disable_retries: bool = False,
         journal_value_codec: typing.Optional[JournalValueCodec] = None,
@@ -67,11 +67,18 @@ except ImportError:
         """a dummy harness constructor to raise ImportError. Install restate-sdk[harness] to use this feature"""
         raise ImportError("Install restate-sdk[harness] to use this feature")
 
+    @asynccontextmanager
+    def simple_harness(
+        service: Servable, *, restate_image: str = DEFAULT_RESTATE_IMAGE
+    ) -> typing.AsyncIterator[RestateClient]:
+        """Install restate-sdk[harness] to use this feature."""
+        raise ImportError("Install restate-sdk[harness] to use this feature")
+
     @typing.no_type_check
     def test_harness(
         app: RestateAppT,
         follow_logs: bool = False,
-        restate_image: str = "docker.io/restatedev/restate:latest",
+        restate_image: str = DEFAULT_RESTATE_IMAGE,
         always_replay: bool = False,
         disable_retries: bool = False,
     ):
@@ -121,6 +128,7 @@ __all__ = [
     "with_connection",
     "ConnectError",
     "create_test_harness",
+    "simple_harness",
     "test_harness",
     "HarnessEnvironment",
     "gather",

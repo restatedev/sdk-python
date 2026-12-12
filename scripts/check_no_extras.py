@@ -119,6 +119,7 @@ def main() -> None:
     refused("restate.agents.openai", lambda: __import__("restate.agents.openai"), "restate-sdk[openai]")
     refused("restate.agents.adk", lambda: __import__("restate.agents.adk"), "restate-sdk[adk]")
     refused("restate.agents.client", lambda: __import__("restate.agents.client"), "restate-sdk[client]")
+    refused("restate.simple_harness", lambda: restate.simple_harness(greeter), "restate-sdk[harness]")
     refused("restate.serve", lambda: asyncio.run(restate.serve(restate.app([notes]))), "restate-sdk[serve]")
 
 

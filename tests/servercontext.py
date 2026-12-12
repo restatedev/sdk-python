@@ -11,7 +11,6 @@
 from datetime import timedelta
 from restate.exceptions import RetryableError
 
-from contextlib import asynccontextmanager
 import restate
 from support import RESTATE_IMAGE  # pylint: disable=import-error
 from restate import (
@@ -21,13 +20,11 @@ from restate import (
     RunOptions,
     Service,
     TerminalError,
-    VirtualObject,
     Workflow,
     WorkflowContext,
 )
 from restate.serde import DefaultSerde
 import pytest
-import typing
 
 # ----- Asyncio fixtures
 
@@ -47,14 +44,6 @@ def ohoh():
     raise TerminalError("Simulated terminal error")
 
 
-@asynccontextmanager
-async def simple_harness(
-    service: Service | VirtualObject | Workflow,
-) -> typing.AsyncGenerator[restate.RestateClient, None]:
-    async with restate.create_test_harness(restate.app([service]), restate_image=RESTATE_IMAGE) as restate_test_harness:
-        yield restate_test_harness.client
-
-
 async def test_sanity():
     greeter = Service("greeter")
 
@@ -63,7 +52,7 @@ async def test_sanity():
         await ctx.run_typed("foo", ohoh, RunOptions(max_attempts=3))
         return "hi"
 
-    async with simple_harness(greeter) as client:
+    async with restate.simple_harness(greeter, restate_image=RESTATE_IMAGE) as client:
         with pytest.raises(Exception):
             await client.service_call(greet, arg="bob")
 
@@ -79,7 +68,7 @@ async def test_wrapped_terminal_exception():
         except TerminalError as te:
             raise ValueError("Wrapped terminal error") from te
 
-    async with simple_harness(greeter) as client:
+    async with restate.simple_harness(greeter, restate_image=RESTATE_IMAGE) as client:
         with pytest.raises(Exception):
             await client.service_call(greet, arg="bob")
 
@@ -107,7 +96,7 @@ async def test_retryable_exception():
         finally:
             attempts += 1
 
-    async with simple_harness(greeter) as client:
+    async with restate.simple_harness(greeter, restate_image=RESTATE_IMAGE) as client:
         with pytest.raises(HttpError):  # Should be some sort of client error (not a timeout).
             await client.service_call(greet, arg="bob")
 
@@ -142,7 +131,7 @@ async def test_accidentally_wrapped_retryable_exception():
         finally:
             attempts += 1
 
-    async with simple_harness(greeter) as client:
+    async with restate.simple_harness(greeter, restate_image=RESTATE_IMAGE) as client:
         with pytest.raises(HttpError):  # Should be some sort of client error (not a timeout).
             await client.service_call(greet, arg="bob")
 
@@ -161,7 +150,7 @@ async def test_promise_default_serde():
         await promise.resolve("success")
         return await promise.value()
 
-    async with simple_harness(workflow) as client:
+    async with restate.simple_harness(workflow, restate_image=RESTATE_IMAGE) as client:
         result = await client.workflow_call(run, key="test-key", arg=None)
         assert result == "success"
 
@@ -173,7 +162,7 @@ async def test_handler_with_union_none():
     async def greet(ctx: Context, name: str) -> str | None:
         return "hi"
 
-    async with simple_harness(greeter) as client:
+    async with restate.simple_harness(greeter, restate_image=RESTATE_IMAGE) as client:
         res = await client.service_call(greet, arg="bob")
         assert res == "hi"
 
@@ -188,7 +177,7 @@ async def test_handler_with_ctx_none():
     async def greet(ctx: Context, name: str) -> str | None:
         return await ctx.run_typed("foo", maybe_something)
 
-    async with simple_harness(greeter) as client:
+    async with restate.simple_harness(greeter, restate_image=RESTATE_IMAGE) as client:
         res = await client.service_call(greet, arg="bob")
         assert res == "hi"
 
