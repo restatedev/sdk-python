@@ -82,8 +82,11 @@ class Client(RestateClient):
 
         if input_type is not None and input_type.is_void:
             content_type = None
-        else:
+        elif "*" in target_handler.handler_io.accept:
+            # A wildcard doesn't identify a concrete request type. Keep the existing default.
             content_type = target_handler.handler_io.content_type
+        else:
+            content_type = target_handler.handler_io.accept
 
         headers = dict(headers) if headers is not None else {}
         if content_type is not None and not any(name.lower() == "content-type" for name in headers):
