@@ -21,9 +21,12 @@ from contextlib import contextmanager, asynccontextmanager
 from hypercorn.config import Config
 from hypercorn.asyncio import serve
 from restate.client import create_client
+from restate.client_types import RestateClient
+from restate.endpoint import app
 from restate.entry_codec import JournalValueCodec
+from restate.servable import Servable
 from restate.server_types import RestateAppT
-from restate.types import HarnessEnvironment
+from restate.types import DEFAULT_RESTATE_IMAGE, HarnessEnvironment
 from testcontainers.core.container import DockerContainer  # type: ignore
 from testcontainers.core.wait_strategies import CompositeWaitStrategy, HttpWaitStrategy
 
@@ -316,7 +319,7 @@ def create_restate_container(
 def test_harness(
     app: RestateAppT,
     follow_logs: bool = False,
-    restate_image: str = "docker.io/restatedev/restate:latest",
+    restate_image: str = DEFAULT_RESTATE_IMAGE,
     always_replay: bool = False,
     disable_retries: bool = False,
 ) -> RestateTestHarness:
@@ -336,7 +339,7 @@ def test_harness(
 async def create_test_harness(
     app: RestateAppT,
     follow_logs: bool = False,
-    restate_image: str = "docker.io/restatedev/restate:latest",
+    restate_image: str = DEFAULT_RESTATE_IMAGE,
     always_replay: bool = False,
     disable_retries: bool = False,
     journal_value_codec: typing.Optional[JournalValueCodec] = None,
@@ -349,8 +352,8 @@ async def create_test_harness(
     from restate import create_test_harness
     from my_app import my_restate_app
 
-    with create_test_harness(my_restate_app) as env:
-        client = env.create_ingress_client()
+    async with create_test_harness(my_restate_app) as env:
+        client = env.client
         # run tests against the client
     ```
 
@@ -385,3 +388,21 @@ async def create_test_harness(
             yield HarnessEnvironment(
                 ingress_url=runtime.ingress_url(), admin_api_url=runtime.admin_url(), client=client
             )
+
+
+@asynccontextmanager
+async def simple_harness(
+    service: Servable, *, restate_image: str = DEFAULT_RESTATE_IMAGE
+) -> typing.AsyncIterator[RestateClient]:
+    """Run one service, virtual object, workflow or other ``Servable`` and yield its client.
+
+    Requires Docker and ``restate-sdk[harness]``. Pass ``restate_image`` to pin a server version.
+    The client and server are closed on exit.
+
+        async with restate.simple_harness(greeter) as client:
+            assert await client.service_call(greet, arg="Bob") == "Hello Bob!"
+
+    Use ``create_test_harness`` for a custom app or access to the admin API.
+    """
+    async with create_test_harness(app([service]), restate_image=restate_image) as env:
+        yield env.client

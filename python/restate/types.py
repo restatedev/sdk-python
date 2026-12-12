@@ -21,6 +21,8 @@ from typing import Any, Tuple, Literal, Union, get_args, get_origin
 
 from restate.client_types import RestateClient
 
+DEFAULT_RESTATE_IMAGE = "docker.io/restatedev/restate:latest"
+
 
 @dataclass
 class HarnessEnvironment:
