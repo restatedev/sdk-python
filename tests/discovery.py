@@ -10,8 +10,10 @@
 #
 import json
 from datetime import timedelta
+from typing import Literal
 
 import pytest
+from pydantic import BaseModel, RootModel
 
 import restate
 from restate.discovery import compute_discovery, compute_discovery_json
@@ -199,3 +201,38 @@ def test_state_preload_false_works_on_manifest_v4():
     manifest = json.loads(compute_discovery_json(Endpoint().bind(obj), 4, "bidi"))
     assert manifest["services"][0]["enableLazyState"] is True
     assert "eagerStateKeysWhitelist" not in manifest["services"][0]
+
+
+def test_optional_root_models_have_nullable_input_and_output_schemas():
+    class Item(BaseModel):
+        name: str
+
+    class Choice(RootModel[Item | int]):
+        pass
+
+    class Fixed(RootModel[Literal["fixed"]]):
+        pass
+
+    service = restate.Service("OptionalRoots")
+
+    @service.handler()
+    async def echo(ctx: restate.Context, value: Choice | None) -> Fixed | None:
+        return None
+
+    handler = compute_discovery(Endpoint().bind(service), "bidi").services[0].handlers[0]
+    assert handler.input is not None and handler.output is not None
+    input_schema = handler.input.jsonSchema
+    output_schema = handler.output.jsonSchema
+
+    assert input_schema["$defs"]["Item"] == Item.model_json_schema()
+    assert input_schema["anyOf"] == [
+        {"anyOf": [{"$ref": "#/$defs/Item"}, {"type": "integer"}]},
+        {"type": "null"},
+    ]
+    assert "type" not in input_schema
+    assert input_schema["title"] == "Choice"
+    assert output_schema["title"] == "Fixed"
+    assert output_schema["anyOf"] == [
+        {"const": "fixed", "type": "string"},
+        {"type": "null"},
+    ]
