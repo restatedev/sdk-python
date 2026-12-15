@@ -98,10 +98,12 @@ def _json_schema_wrap_as_optional(schema: Dict[str, Any]) -> Dict[str, Any]:
     """
     t = schema.get("type")
 
-    if t is None:
-        # If type is unspecified, leave it open by only adding "null"
-        schema["type"] = ["null"]
-        return schema
+    if t is None or {"$ref", "anyOf", "oneOf", "allOf", "not", "enum", "const"}.intersection(schema):
+        # Composition and value constraints can reject null even when "type" permits it.
+        root_keys = {"$schema", "$id", "$defs", "definitions", "title", "description"}
+        root = {key: value for key, value in schema.items() if key in root_keys}
+        original = {key: value for key, value in schema.items() if key not in root_keys}
+        return {**root, "anyOf": [original, {"type": "null"}]}
 
     if isinstance(t, list):
         if "null" not in t:
