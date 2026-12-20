@@ -21,6 +21,7 @@ It checks that:
 
 - the package requires nothing beyond its extras, and nothing else is installed;
 - ``import restate`` loads neither ``restate.sessions`` nor ``restate.agents``;
+- the native module leaves the GIL disabled on free-threaded builds;
 - an ordinary ``restate.app`` serves its discovery;
 - ``restate.sessions`` and ``restate.agents`` import, and their apps serve too;
 - each optional part (``restate.serve`` included) fails only when used, with an ``ImportError`` that names
@@ -31,6 +32,7 @@ import asyncio
 import importlib.metadata
 import json
 import sys
+import sysconfig
 from collections.abc import Callable
 from typing import Any
 
@@ -85,6 +87,10 @@ def main() -> None:
     check("nothing installed beside restate-sdk", installed <= ALLOWED, sorted(installed - ALLOWED))
 
     import restate
+    import restate._internal
+
+    if sys.version_info >= (3, 13) and sysconfig.get_config_var("Py_GIL_DISABLED"):
+        check("importing the native module leaves the GIL disabled", not sys._is_gil_enabled())
 
     loaded = [name for name in ("restate.sessions", "restate.agents") if name in sys.modules]
     check("import restate loads neither sessions nor agents", not loaded, loaded)
