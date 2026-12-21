@@ -12,7 +12,7 @@
 * 🤗️ [Join our online community](https://discord.gg/skW3AZ6uGd) for help, sharing feedback and talking to the community.
 * 📖 [Check out our documentation](https://docs.restate.dev) to get quickly started!
 * 📣 [Follow us on Twitter](https://twitter.com/restatedev) for staying up to date.
-* 🙋 [Create a GitHub issue](https://github.com/restatedev/sdk-typescript/issues) for requesting a new feature or reporting a problem.
+* 🙋 [Create a GitHub issue](https://github.com/restatedev/sdk-python/issues) for requesting a new feature or reporting a problem.
 * 🏠 [Visit our GitHub org](https://github.com/restatedev) for exploring other repositories.
 
 ## Using the SDK
@@ -130,37 +130,35 @@ We know that your time is precious and, therefore, deeply value any effort to co
 
 ### Local development
 
-* Python 3
-* PyEnv or VirtualEnv
+* Python 3.11 or newer
+* [uv](https://docs.astral.sh/uv/getting-started/installation/)
 * [just](https://github.com/casey/just)
 * [Rust toolchain](https://rustup.rs/)
+* Bash (used by the recipes in `Justfile`)
 
-Set up your virtual environment using the tool of your choice, e.g. VirtualEnv:
-
-```shell
-python3 -m venv .venv
-source .venv/bin/activate
-```
-
-Install the build tools:
+From the repository root, install dependencies and build the packages with the same commands used in CI:
 
 ```shell
-pip install -r requirements.txt
+just sync
+just build
 ```
 
-Now build the Rust module and include opt-in additional dev dependencies:
+`just sync` uses uv to create the virtual environment, install the SDK in editable mode, and include all optional dependencies.
+Run it again after pulling changes so uv can rebuild the Rust extension when needed.
+
+For tests that do not need a Restate server or Docker:
 
 ```shell
-maturin dev -E test,lint
+just test-fast
 ```
 
-You usually need to build the Rust module only once, but you might need to rebuild it on pulls.
-
-For linting and testing:
+For formatting, Python and Rust linting, type checking, and the full test suite:
 
 ```shell
 just verify
 ```
+
+The full suite includes server tests that require Docker.
 
 ## Releasing the package
 
