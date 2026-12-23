@@ -12,10 +12,52 @@ import json
 from datetime import timedelta
 
 import pytest
+from pydantic import BaseModel, Field
 
 import restate
 from restate.discovery import compute_discovery, compute_discovery_json
 from restate.endpoint import Endpoint
+
+
+def test_pydantic_discovery_uses_validation_alias_for_input():
+    class Invoice(BaseModel):
+        invoice_id: str = Field(validation_alias="incoming_id", serialization_alias="outgoing_id")
+
+    service = restate.Service("Invoices")
+
+    @service.handler()
+    async def submit(ctx: restate.Context, invoice: Invoice) -> Invoice:
+        return invoice
+
+    manifest = json.loads(compute_discovery_json(Endpoint().bind(service), 3, "bidi"))
+    handler = manifest["services"][0]["handlers"][0]
+    assert handler["input"]["jsonSchema"]["required"] == ["incoming_id"]
+    assert handler["output"]["jsonSchema"]["required"] == ["outgoing_id"]
+
+    (input_key,) = handler["input"]["jsonSchema"]["required"]
+    payload = json.dumps({input_key: "00042"}).encode()
+    invoice = service.handlers["submit"].handler_io.input_serde.deserialize(payload)
+    assert isinstance(invoice, Invoice)
+    assert invoice.invoice_id == "00042"
+
+
+def test_optional_pydantic_input_schema_uses_nested_validation_alias():
+    class Invoice(BaseModel):
+        invoice_id: str = Field(validation_alias="incoming_id", serialization_alias="outgoing_id")
+
+    class Envelope(BaseModel):
+        invoice: Invoice
+
+    service = restate.Service("Envelopes")
+
+    @service.handler()
+    async def submit(ctx: restate.Context, envelope: Envelope | None) -> None:
+        pass
+
+    manifest = json.loads(compute_discovery_json(Endpoint().bind(service), 3, "bidi"))
+    input_schema = manifest["services"][0]["handlers"][0]["input"]["jsonSchema"]
+    assert input_schema["type"] == ["object", "null"]
+    assert input_schema["$defs"]["Invoice"]["required"] == ["incoming_id"]
 
 
 def test_zero_durations_are_preserved_in_manifest():
