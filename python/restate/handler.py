@@ -163,7 +163,7 @@ def update_handler_io_with_input_type_hints(handler_io: HandlerIO[I, O], signatu
 
     if is_pydantic(core_type):
         handler_io.input_type.generate_json_schema = _make_json_schema_generator(
-            lambda: core_type.model_json_schema(mode="serialization"), core_kind
+            lambda: core_type.model_json_schema(mode="validation"), core_kind
         )
         if isinstance(handler_io.input_serde, DefaultSerde):
             handler_io.input_serde = PydanticJsonSerde(core_type)
