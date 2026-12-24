@@ -10,6 +10,9 @@
 #
 
 import uuid
+from unittest.mock import MagicMock
+
+import httpx2
 import restate
 from support import RESTATE_IMAGE  # pylint: disable=import-error
 from restate import (
@@ -100,6 +103,27 @@ async def restate_test_harness():
 
 
 # ----- Tests
+
+
+@pytest.mark.parametrize("service", [greeter, counter, payment])
+async def test_simple_harness_serves_one_definition_and_closes_on_error(monkeypatch, service):
+    harness = MagicMock()
+    monkeypatch.setattr("restate.harness.create_test_harness", harness)
+    environment = harness.return_value.__aenter__.return_value
+
+    with pytest.raises(ValueError, match="test failed"):
+        async with restate.simple_harness(service, restate_image=RESTATE_IMAGE) as client:
+            assert client is environment.client
+            raise ValueError("test failed")
+    harness.return_value.__aexit__.assert_awaited_once()
+
+    assert harness.call_args.kwargs["restate_image"] == RESTATE_IMAGE
+    app = harness.call_args.args[0]
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app)) as http:
+        response = await http.get(
+            "http://test/discover", headers={"accept": "application/vnd.restate.endpointmanifest.v5+json"}
+        )
+    assert [item["name"] for item in response.json()["services"]] == [service.name]
 
 
 async def test_greeter(restate_test_harness: HarnessEnvironment):

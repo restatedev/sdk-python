@@ -104,6 +104,24 @@ async with restate.with_connection(app, name="greeter-v1") as connection:
 `restate.create_client()` without a URL connects to Restate Cloud using the ingress key in `RESTATE_INGRESS_KEY`, copied from the
 [Cloud UI -> Development → Configure SDK](https://cloud.restate.dev/to/developers/integration#configure-sdk).
 
+## Testing a service
+
+To test the greeter from `app.py`, start Docker and run `pip install "restate-sdk[harness]"`.
+`restate.simple_harness` starts Restate in a container, registers the service and yields a client
+for the duration of the `async with` block.
+
+```python
+import restate
+from app import greeter, greet
+
+async def test_greeter():
+    async with restate.simple_harness(greeter) as client:
+        assert await client.service_call(greet, arg="Bob") == "Hello Bob!"
+```
+
+The same helper accepts a virtual object, workflow or any other `restate.Servable`. For a custom app or
+access to the admin API, use `restate.create_test_harness(app)`.
+
 ## Versions
 
 The compatibility with Restate is described in the following table. sdk-python versions < 0.10 are deprecated and no longer supported.
