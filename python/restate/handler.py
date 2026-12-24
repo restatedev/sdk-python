@@ -80,8 +80,8 @@ class HandlerIO(Generic[I, O]):
     Represents the input/output configuration for a handler.
 
     Attributes:
-        accept (str): The accept header value for the handler.
-        content_type (str): The content type header value for the handler.
+        accept (str): The media type or wildcard accepted for the request body.
+        content_type (str): The content type of the response body.
     """
 
     accept: str

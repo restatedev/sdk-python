@@ -65,3 +65,31 @@ async def test_call_headers_are_preserved(header_name: str | None):
         else [["application/custom"], ["application/custom"]]
     )
     assert (headers, content_types) == (original, expected)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("accept", "expected"),
+    [
+        ("application/octet-stream", "application/octet-stream"),
+        ("application/*", "application/json"),
+        ("*/*", "application/json"),
+    ],
+)
+async def test_calls_and_sends_use_the_input_content_type(accept: str, expected: str):
+    files = restate.Service("Files")
+
+    @files.handler(accept=accept, input_serde=BytesSerde())
+    async def size(ctx: restate.Context, data: bytes) -> int:
+        return len(data)
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        assert request.headers.get_list("content-type") == [expected]
+        if request.url.path.endswith("/send"):
+            return httpx2.Response(202, json={"invocationId": "inv_123"})
+        return httpx2.Response(200, json=len(request.content))
+
+    async with httpx2.AsyncClient(base_url="http://restate.test", transport=httpx2.MockTransport(respond)) as http:
+        client = Client(http)
+        assert await client.service_call(size, b"abc") == 3
+        assert (await client.service_send(size, b"abc")).invocation_id == "inv_123"

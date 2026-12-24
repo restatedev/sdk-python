@@ -161,7 +161,7 @@ class VirtualObject:
             kind: The kind of handler (exclusive, shared). Default "exclusive".
             accept: Set the acceptable content type when ingesting HTTP requests. Wildcards can be used, e.g.
                 `application/*` or `*/*`. Default "application/json".
-            content_type: The content type of the request. Default "application/json".
+            content_type: The content type of the response. Default "application/json".
             input_serde: The serializer/deserializer for the input parameter.
             output_serde: The serializer/deserializer for the output result.
             metadata: Handler metadata, as propagated in the Admin REST API.
