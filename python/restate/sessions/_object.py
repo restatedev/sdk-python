@@ -219,6 +219,7 @@ async def _invoke(
         scope=request.scope,
         limit_key=request.limit_key,
         idempotency_key=request.idempotency_key,
+        target=handler.invocation_target(request.key),
     )
     output = handler.handler_io.output_serde.serialize(await _attempt(entry, host, context_request, args))
     if codec is not None:

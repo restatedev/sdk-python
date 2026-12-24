@@ -856,6 +856,7 @@ class ServerInvocationContext(ObjectContext):
             scope=self.invocation.scope,
             limit_key=self.invocation.limit_key,
             idempotency_key=self.invocation.idempotency_key,
+            target=self.handler.invocation_target(self.invocation.key),
         )
 
     def scope(self, scope: str) -> ScopedContext:

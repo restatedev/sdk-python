@@ -336,7 +336,7 @@ class SessionContext(Caller, Sender, Protocol):
 
     @property
     def request(self) -> Request:
-        """The request: its id (the same on every attempt), its headers, and the attempt's."""
+        """The request includes the invocation ID, target, original headers and this attempt's headers."""
         ...
 
     @property
@@ -392,7 +392,7 @@ class ViewContext(Caller, Protocol):
 
     @property
     def request(self) -> Request:
-        """The request: its id, its headers, and the attempt's."""
+        """The request includes the invocation ID, target, original headers and this attempt's headers."""
         ...
 
     @property

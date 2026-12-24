@@ -140,13 +140,22 @@ class AttemptFinishedEvent(abc.ABC):
         """
 
 
+@dataclass(frozen=True)
+class InvocationTarget:
+    """The registered service and handler names, and the key for a virtual object or workflow."""
+
+    service: str
+    handler: str
+    key: Optional[str] = None
+
+
 @dataclass
 class Request:
     """
-    Represents an ingress request.
+    The input and metadata of an invocation.
 
     Attributes:
-        id (str): The unique identifier of the request.
+        id (str): The invocation ID, shared by all attempts of the invocation.
         headers (dict[str, str]): The headers of the request.
         attempt_headers (dict[str, str]): The attempt headers of the request.
         body (bytes): The body of the request.
@@ -154,6 +163,8 @@ class Request:
         scope (Optional[str]): The scope key with which this invocation was submitted, if any.
         limit_key (Optional[str]): The limit key with which this invocation was submitted, if any.
         idempotency_key (Optional[str]): The idempotency key with which this invocation was submitted, if any.
+        target (Optional[InvocationTarget]): The invocation target. The SDK sets this for every invocation.
+            Requests constructed manually, for example in tests, may omit it.
     """
 
     id: str
@@ -164,6 +175,7 @@ class Request:
     scope: Optional[str] = None
     limit_key: Optional[str] = None
     idempotency_key: Optional[str] = None
+    target: Optional[InvocationTarget] = None
 
 
 class KeyValueStore(abc.ABC):
@@ -383,7 +395,11 @@ class Context(abc.ABC):
     @abc.abstractmethod
     def request(self) -> Request:
         """
-        Returns the request object.
+        Returns the request, including the invocation ID and the registered target.
+
+            request = ctx.request()
+            if request.target is not None:
+                logger.info("Invoking %s/%s (%s)", request.target.service, request.target.handler, request.id)
         """
 
     @abc.abstractmethod

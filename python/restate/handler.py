@@ -34,7 +34,7 @@ from typing import (
 
 from restate.retry_policy import InvocationRetryPolicy
 
-from restate.context import HandlerType
+from restate.context import HandlerType, InvocationTarget
 from restate.entry_codec import JournalValueCodec
 from restate.exceptions import TerminalError
 from restate.serde import DefaultSerde, PydanticJsonSerde, MsgspecJsonSerde, Serde, is_pydantic, Msgspec
@@ -280,6 +280,14 @@ class Handler(Generic[I, O]):
     explicit_cancellation: bool = False
     attempt_runner: Optional[Callable[..., Awaitable[None]]] = None
     """What runs an attempt instead of the SDK's context, on a VM of its own (a session object's)."""
+
+    def invocation_target(self, key: str) -> InvocationTarget:
+        """Identify this handler by its registered name and, for keyed services, the invocation's key."""
+        return InvocationTarget(
+            service=self.service_tag.name,
+            handler=self.name,
+            key=None if self.service_tag.kind == "service" else key,
+        )
 
 
 # disable too many arguments warning
