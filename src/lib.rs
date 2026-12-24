@@ -1036,7 +1036,7 @@ For further info on error handling, refer to https://docs.restate.dev/develop/py
     }
 }
 
-#[pymodule(gil_used = true)]
+#[pymodule(gil_used = false)]
 fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
     use tracing_subscriber::EnvFilter;
 
