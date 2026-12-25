@@ -1,1 +1,12 @@
-exclusions: {}
+# GetStateWithProjection needs a state read that is not journaled (service protocol V8),
+# which the Python SDK doesn't expose yet.
+exclusions:
+  "default":
+  - "dev.restate.sdktesting.tests.GetStateWithProjection.valueAbsent"
+  - "dev.restate.sdktesting.tests.GetStateWithProjection.valuePresent"
+  "lazyState":
+  - "dev.restate.sdktesting.tests.GetStateWithProjection.valueAbsent"
+  - "dev.restate.sdktesting.tests.GetStateWithProjection.valuePresent"
+  "threeNodes":
+  - "dev.restate.sdktesting.tests.GetStateWithProjection.valueAbsent"
+  - "dev.restate.sdktesting.tests.GetStateWithProjection.valuePresent"

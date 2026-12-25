@@ -72,8 +72,6 @@ class Service:
             otherwise the service discovery will fail.
         invocation_retry_policy (InvocationRetryPolicy, optional): Retry policy applied for all invocations to this service.
         invocation_context_managers (List[Callable[[], AsyncContextManager[None]]], optional): List of context manager factories that will be applied to each invocation of this service.
-        explicit_recovery (bool, optional): (Preview) Explicit recovery for all handlers of this service:
-            see the handler option of the same name. NOTE: in preview, it might change without notice.
         explicit_cancellation (bool, optional): (Preview) Explicit cancellation for all handlers of this service:
             see the handler option of the same name. NOTE: in preview, it might change without notice.
     """
@@ -99,7 +97,6 @@ class Service:
         invocation_context_managers: typing.Optional[
             typing.List[typing.Callable[[], typing.AsyncContextManager[None]]]
         ] = None,
-        explicit_recovery: bool = False,
         explicit_cancellation: bool = False,
     ) -> None:
         self.service_tag = ServiceTag("service", name, description, metadata)
@@ -111,7 +108,6 @@ class Service:
         self.ingress_private = ingress_private
         self.invocation_retry_policy = invocation_retry_policy
         self.context_managers = invocation_context_managers
-        self.explicit_recovery = explicit_recovery
         self.explicit_cancellation = explicit_cancellation
 
     @property
@@ -138,7 +134,6 @@ class Service:
         invocation_context_managers: typing.Optional[
             typing.List[typing.Callable[[], typing.AsyncContextManager[None]]]
         ] = None,
-        explicit_recovery: bool = False,
         explicit_cancellation: bool = False,
     ) -> typing.Callable[[T], T]:
         """
@@ -178,12 +173,6 @@ class Service:
                 otherwise the service discovery will fail.
             invocation_retry_policy (InvocationRetryPolicy, optional): Retry policy applied for all invocations to this handler.
             invocation_context_managers: List of context manager factories that will be applied to each invocation of this handler.
-            explicit_recovery: (Preview) If true, a retried or resumed invocation does not replay its journal:
-                the handler runs again from the start, executing every context operation anew. So each
-                attempt's calls and sends are new requests (give them an idempotency key that is the same on
-                every attempt, such as one made from ``ctx.request().id``), ``ctx.run`` runs its action again
-                on every attempt, and awakeables are not supported.
-                NOTE: in preview, it might change without notice.
             explicit_cancellation: (Preview) If true, Restate cancelling an invocation neither fails the handler's
                 awaits nor cancels its calls: the handler awaits `restate._preview.cancellation(ctx)` and decides
                 what to stop. NOTE: in preview, it might change without notice.
@@ -235,7 +224,6 @@ class Service:
                 ingress_private,
                 invocation_retry_policy,
                 combined_context_managers,
-                explicit_recovery=explicit_recovery,
                 explicit_cancellation=explicit_cancellation,
             )
             if handler.name in self.handlers:

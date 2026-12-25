@@ -8,7 +8,7 @@ use pyo3::types::{PyBytes, PyNone, PyString};
 use restate_sdk_shared_core::fmt::{set_error_formatter, ErrorFormatter};
 use restate_sdk_shared_core::{
     AwaitResponse, AwakeableHandle, CallHandle, CoreVM, Error, Header, IdentityVerifier,
-    ImplicitCancellationOption, Input, JournalReplay, NonDeterministicChecksOption, NonEmptyValue,
+    ImplicitCancellationOption, Input, NonDeterministicChecksOption, NonEmptyValue,
     NotificationHandle, OnMaxAttempts, ResponseHead, RetryPolicy, RunExitResult, RunHandle, Target,
     TerminalFailure, UnresolvedFuture, VMOptions, Value, CANCEL_NOTIFICATION_HANDLE, VM,
 };
@@ -376,11 +376,10 @@ struct PyVM {
 #[pymethods]
 impl PyVM {
     #[new]
-    #[pyo3(signature = (headers, disable_payload_checks=false, explicit_recovery=false, explicit_cancellation=false))]
+    #[pyo3(signature = (headers, disable_payload_checks=false, explicit_cancellation=false))]
     fn new(
         headers: Vec<(String, String)>,
         disable_payload_checks: bool,
-        explicit_recovery: bool,
         explicit_cancellation: bool,
     ) -> Result<Self, PyVMError> {
         // When a journal value codec is configured, the serialized payloads written to the journal
@@ -391,15 +390,6 @@ impl PyVM {
                 NonDeterministicChecksOption::PayloadChecksDisabled
             } else {
                 NonDeterministicChecksOption::Enabled
-            },
-            journal_replay: if explicit_recovery {
-                // The runs an earlier attempt left open (an agent's timing of a model request a
-                // crash interrupted) are failed, rather than left pending for ever.
-                JournalReplay::Disabled {
-                    fail_interrupted_runs: true,
-                }
-            } else {
-                JournalReplay::Enabled
             },
             // With explicit cancellation, a cancellation neither fails the handler's awaits nor
             // cancels its calls: the handler awaits CANCEL_NOTIFICATION_HANDLE and decides.

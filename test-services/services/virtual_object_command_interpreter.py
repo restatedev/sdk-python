@@ -61,7 +61,13 @@ class RunReturns(TypedDict):
     value: str
 
 
-AwaitableCommand = Union[CreateAwakeable, Sleep, RunThrowTerminalException, CreateSignal, RunReturns]
+class RunSleeps(TypedDict):
+    type: Literal["runSleeps"]
+    durationMillis: int
+    value: str
+
+
+AwaitableCommand = Union[CreateAwakeable, Sleep, RunThrowTerminalException, CreateSignal, RunReturns, RunSleeps]
 
 
 class AwaitOne(TypedDict):
@@ -181,6 +187,14 @@ def to_durable_future(ctx: ObjectContext, cmd: AwaitableCommand) -> RestateDurab
             return value
 
         return ctx.run_typed("runReturns", run_returns, value=cmd["value"])
+    elif cmd["type"] == "runSleeps":
+
+        async def run_sleeps(duration_millis: int, value: str) -> str:
+            # in-process sleep, not ctx.sleep: the run block must stay executing for the whole duration
+            await asyncio.sleep(duration_millis / 1000)
+            return value
+
+        return ctx.run_typed("runSleeps", run_sleeps, duration_millis=cmd["durationMillis"], value=cmd["value"])
 
 
 async def resolve_command_result(fut: RestateDurableFuture[Any]) -> str:
