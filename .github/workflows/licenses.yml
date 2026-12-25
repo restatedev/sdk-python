@@ -1,0 +1,55 @@
+# Fails when a dependency comes with a license that is not allowed:
+# the Rust crates of the native extension against deny.toml, the Python
+# packages of every extra against [tool.pip-licenses] in pyproject.toml.
+
+name: Dependency licenses
+
+on:
+  pull_request:
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - deny.toml
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/licenses.yml
+  push:
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - deny.toml
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/licenses.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: "Rust crates (cargo-deny)"
+    runs-on: warp-ubuntu-latest-x64-2x
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@v2.1.1
+        with:
+          command: check licenses
+
+  python:
+    name: "Python packages (pip-licenses)"
+    runs-on: warp-ubuntu-latest-x64-2x
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5.4.2
+        with:
+          enable-cache: true
+      - name: Install the dependencies of every extra (the SDK itself is not built)
+        run: uv sync --all-extras --no-install-project
+      - name: Check their licenses
+        run: uvx pip-licenses@5.5.5 --python .venv/bin/python
