@@ -44,6 +44,12 @@ def _segment(fragment: str) -> str:
     return encoded if encoded.strip(".") else encoded.replace(".", "%2E")
 
 
+def _send_handle(response: tuple[object, int]) -> RestateClientSendHandle:
+    envelope, status_code = response
+    invocation_id = typing.cast(dict[str, str], envelope).get("invocationId", "")
+    return RestateClientSendHandle(invocation_id, status_code)
+
+
 class Client(RestateClient):
     """
     A basic client for connecting to the Restate service.
@@ -74,8 +80,8 @@ class Client(RestateClient):
         force_json_output: bool = False,
         scope: str | None = None,
         limit_key: str | None = None,
-    ) -> O:
-        """Make an RPC call to the given handler"""
+    ) -> tuple[O, int]:
+        """Return the deserialized response and its HTTP status."""
         target_handler = handler_from_callable(tpe)
         input_serde = target_handler.handler_io.input_serde
         input_type = target_handler.handler_io.input_type
@@ -122,8 +128,8 @@ class Client(RestateClient):
         headers: typing.Dict[str, str] | None = None,
         scope: str | None = None,
         limit_key: str | None = None,
-    ) -> O:
-        """Make an RPC call to the given handler"""
+    ) -> tuple[O, int]:
+        """Return the deserialized response and its HTTP status."""
         parameter = input_serde.serialize(input_param)
         if self.journal_codec is not None:
             parameter = self.journal_codec.encode(parameter)
@@ -136,7 +142,7 @@ class Client(RestateClient):
         else:
             ms = None
 
-        res = await self.post(
+        res, status_code = await self.post(
             service=service,
             handler=handler,
             send=send,
@@ -151,7 +157,7 @@ class Client(RestateClient):
         # A send returns the invocation-id envelope, not a codec'd payload, so skip decode for it.
         if not send and self.journal_codec is not None:
             res = await self.journal_codec.decode(res)
-        return output_serde.deserialize(res)  # type: ignore
+        return output_serde.deserialize(res), status_code  # type: ignore
 
     async def post(
         self,
@@ -166,9 +172,9 @@ class Client(RestateClient):
         idempotency_key: str | None = None,
         scope: str | None = None,
         limit_key: str | None = None,
-    ) -> bytes:
+    ) -> tuple[bytes, int]:
         """
-        Send a POST request to the Restate service.
+        Send a POST request to the Restate service and return the body and HTTP status.
         """
         # Each fragment percent-encoded, "/" too: a key such as "a/b" or "a?b" is one segment of the path.
         service, handler = _segment(service), _segment(handler)
@@ -200,7 +206,7 @@ class Client(RestateClient):
         res = await self.client.post(endpoint, headers=dict_headers, content=content)
         if res.status_code >= 400:
             raise HttpError(res.status_code, res.reason_phrase, res.text)
-        return res.content
+        return res.content, res.status_code
 
     @typing.final
     async def service_call(
@@ -210,8 +216,8 @@ class Client(RestateClient):
         idempotency_key: str | None = None,
         headers: typing.Dict[str, str] | None = None,
     ) -> O:
-        coro = await self.do_call(tpe, arg, idempotency_key=idempotency_key, headers=headers)
-        return coro
+        result, _ = await self.do_call(tpe, arg, idempotency_key=idempotency_key, headers=headers)
+        return result
 
     async def service_send(
         self,
@@ -221,7 +227,7 @@ class Client(RestateClient):
         idempotency_key: str | None = None,
         headers: typing.Dict[str, str] | None = None,
     ) -> RestateClientSendHandle:
-        send_handle = await self.do_call(
+        response = await self.do_call(
             tpe,
             parameter=arg,
             send=True,
@@ -230,10 +236,7 @@ class Client(RestateClient):
             headers=headers,
             force_json_output=True,
         )
-
-        send = typing.cast(typing.Dict[str, str], send_handle)
-
-        return RestateClientSendHandle(send.get("invocationId", ""), 200)  # TODO: verify
+        return _send_handle(response)
 
     async def object_call(
         self,
@@ -243,8 +246,8 @@ class Client(RestateClient):
         idempotency_key: str | None = None,
         headers: typing.Dict[str, str] | None = None,
     ) -> O:
-        coro = await self.do_call(tpe, arg, key, idempotency_key=idempotency_key, headers=headers)
-        return coro
+        result, _ = await self.do_call(tpe, arg, key, idempotency_key=idempotency_key, headers=headers)
+        return result
 
     async def object_send(
         self,
@@ -255,7 +258,7 @@ class Client(RestateClient):
         idempotency_key: str | None = None,
         headers: typing.Dict[str, str] | None = None,
     ) -> RestateClientSendHandle:
-        send_handle = await self.do_call(
+        response = await self.do_call(
             tpe,
             parameter=arg,
             key=key,
@@ -265,10 +268,7 @@ class Client(RestateClient):
             headers=headers,
             force_json_output=True,
         )
-
-        send = typing.cast(typing.Dict[str, str], send_handle)
-
-        return RestateClientSendHandle(send.get("invocationId", ""), 200)  # TODO: verify
+        return _send_handle(response)
 
     async def workflow_call(
         self,
@@ -310,7 +310,7 @@ class Client(RestateClient):
         limit_key: str | None = None,
     ) -> bytes:
         serde = BytesSerde()
-        call_handle = await self.do_raw_call(
+        result, _ = await self.do_raw_call(
             service=service,
             handler=handler,
             input_param=arg,
@@ -322,7 +322,7 @@ class Client(RestateClient):
             scope=scope,
             limit_key=limit_key,
         )
-        return call_handle
+        return result
 
     async def generic_send(
         self,
@@ -339,7 +339,7 @@ class Client(RestateClient):
         serde = BytesSerde()
         output_serde: Serde[dict] = JsonSerde()
 
-        send_handle_json = await self.do_raw_call(
+        response = await self.do_raw_call(
             service=service,
             handler=handler,
             input_param=arg,
@@ -353,8 +353,7 @@ class Client(RestateClient):
             scope=scope,
             limit_key=limit_key,
         )
-
-        return RestateClientSendHandle(send_handle_json.get("invocationId", ""), 200)  # TODO: verify
+        return _send_handle(response)
 
 
 class ScopedClient(RestateScopedClient):
@@ -377,7 +376,7 @@ class ScopedClient(RestateScopedClient):
         idempotency_key: str | None = None,
         headers: typing.Dict[str, str] | None = None,
     ) -> O:
-        return await self.client.do_call(
+        result, _ = await self.client.do_call(
             tpe,
             arg,
             idempotency_key=idempotency_key,
@@ -385,6 +384,7 @@ class ScopedClient(RestateScopedClient):
             scope=self.scope_key,
             limit_key=limit_key,
         )
+        return result
 
     async def service_send(
         self,
@@ -395,7 +395,7 @@ class ScopedClient(RestateScopedClient):
         idempotency_key: str | None = None,
         headers: typing.Dict[str, str] | None = None,
     ) -> RestateClientSendHandle:
-        send_handle = await self.client.do_call(
+        response = await self.client.do_call(
             tpe,
             parameter=arg,
             send=True,
@@ -406,8 +406,7 @@ class ScopedClient(RestateScopedClient):
             scope=self.scope_key,
             limit_key=limit_key,
         )
-        send = typing.cast(typing.Dict[str, str], send_handle)
-        return RestateClientSendHandle(send.get("invocationId", ""), 200)
+        return _send_handle(response)
 
     async def object_call(
         self,
@@ -418,7 +417,7 @@ class ScopedClient(RestateScopedClient):
         idempotency_key: str | None = None,
         headers: typing.Dict[str, str] | None = None,
     ) -> O:
-        return await self.client.do_call(
+        result, _ = await self.client.do_call(
             tpe,
             arg,
             key,
@@ -427,6 +426,7 @@ class ScopedClient(RestateScopedClient):
             scope=self.scope_key,
             limit_key=limit_key,
         )
+        return result
 
     async def object_send(
         self,
@@ -438,7 +438,7 @@ class ScopedClient(RestateScopedClient):
         idempotency_key: str | None = None,
         headers: typing.Dict[str, str] | None = None,
     ) -> RestateClientSendHandle:
-        send_handle = await self.client.do_call(
+        response = await self.client.do_call(
             tpe,
             parameter=arg,
             key=key,
@@ -450,8 +450,7 @@ class ScopedClient(RestateScopedClient):
             scope=self.scope_key,
             limit_key=limit_key,
         )
-        send = typing.cast(typing.Dict[str, str], send_handle)
-        return RestateClientSendHandle(send.get("invocationId", ""), 200)
+        return _send_handle(response)
 
     async def workflow_call(
         self,
@@ -462,7 +461,7 @@ class ScopedClient(RestateScopedClient):
         idempotency_key: str | None = None,
         headers: typing.Dict[str, str] | None = None,
     ) -> O:
-        return await self.client.do_call(
+        result, _ = await self.client.do_call(
             tpe,
             arg,
             key,
@@ -471,6 +470,7 @@ class ScopedClient(RestateScopedClient):
             scope=self.scope_key,
             limit_key=limit_key,
         )
+        return result
 
     async def workflow_send(
         self,
@@ -482,7 +482,7 @@ class ScopedClient(RestateScopedClient):
         idempotency_key: str | None = None,
         headers: typing.Dict[str, str] | None = None,
     ) -> RestateClientSendHandle:
-        send_handle = await self.client.do_call(
+        response = await self.client.do_call(
             tpe,
             parameter=arg,
             key=key,
@@ -494,8 +494,7 @@ class ScopedClient(RestateScopedClient):
             scope=self.scope_key,
             limit_key=limit_key,
         )
-        send = typing.cast(typing.Dict[str, str], send_handle)
-        return RestateClientSendHandle(send.get("invocationId", ""), 200)
+        return _send_handle(response)
 
 
 def resolve_ingress(

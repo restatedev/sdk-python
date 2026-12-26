@@ -118,7 +118,7 @@ class _RecordingClient(Client):
 
     async def post(self, /, service, handler, send, content, **kwargs):  # type: ignore[override]
         self.last_content = content
-        return self.canned_response
+        return self.canned_response, 202 if send else 200
 
 
 async def test_client_encodes_request_and_decodes_response():
@@ -127,7 +127,7 @@ async def test_client_encodes_request_and_decodes_response():
     response_body = codec.encode(JsonSerde[str]().serialize("pong"))
     client = _RecordingClient(codec, response_body)
 
-    result: str = await client.do_raw_call(
+    result, _ = await client.do_raw_call(
         service="s",
         handler="h",
         input_param="ping",
@@ -148,7 +148,7 @@ async def test_client_send_skips_response_decode():
     envelope = JsonSerde[dict]().serialize({"invocationId": "inv_123"})
     client = _RecordingClient(codec, envelope)
 
-    result: dict = await client.do_raw_call(
+    result, status = await client.do_raw_call(
         service="s",
         handler="h",
         input_param="ping",
@@ -160,6 +160,7 @@ async def test_client_send_skips_response_decode():
     # Request is still encoded, but the response envelope is returned verbatim (no decode attempted).
     assert client.last_content is not None and client.last_content.startswith(_MAGIC)
     assert result == {"invocationId": "inv_123"}
+    assert status == 202
 
 
 # ============================================================
