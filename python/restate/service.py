@@ -189,7 +189,6 @@ class Service:
                 # handler logic
                 pass
         """
-        handler_io = HandlerIO[I, O](accept, content_type, input_serde, output_serde)
 
         def wrapper(fn):
             @wraps(fn)
@@ -207,7 +206,7 @@ class Service:
 
             handler = make_handler(
                 self.service_tag,
-                handler_io,
+                HandlerIO[I, O](accept, content_type, input_serde, output_serde),
                 name,
                 None,
                 wrapped,

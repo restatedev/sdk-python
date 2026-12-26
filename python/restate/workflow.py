@@ -399,7 +399,6 @@ class Workflow:
                 # handler logic
                 pass
         """
-        handler_io = HandlerIO[I, O](accept, content_type, input_serde, output_serde)
 
         def wrapper(fn):
             @wraps(fn)
@@ -415,7 +414,7 @@ class Workflow:
             )
             handler = make_handler(
                 service_tag=self.service_tag,
-                handler_io=handler_io,
+                handler_io=HandlerIO[I, O](accept, content_type, input_serde, output_serde),
                 name=name,
                 kind=kind,
                 wrapped=wrapped,
