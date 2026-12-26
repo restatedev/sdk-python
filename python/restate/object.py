@@ -213,7 +213,6 @@ class VirtualObject:
                 # handler logic
                 pass
         """
-        handler_io = HandlerIO[I, O](accept, content_type, input_serde, output_serde)
 
         def wrapper(fn):
             @wraps(fn)
@@ -228,7 +227,7 @@ class VirtualObject:
             )
             handler = make_handler(
                 self.service_tag,
-                handler_io,
+                HandlerIO[I, O](accept, content_type, input_serde, output_serde),
                 name,
                 kind,
                 wrapped,
