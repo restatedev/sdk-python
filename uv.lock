@@ -2003,7 +2003,7 @@ requires-dist = [
     { name = "pydantic", marker = "extra == 'langgraph'", specifier = ">=2" },
     { name = "pydantic", marker = "extra == 'pydantic-ai'", specifier = ">=2" },
     { name = "pydantic", marker = "extra == 'serde'" },
-    { name = "pydantic-ai-harness", marker = "extra == 'pydantic-ai'", specifier = ">=0.68.0" },
+    { name = "pydantic-ai-harness", marker = "extra == 'pydantic-ai'", specifier = ">=0.68.0,<0.81" },
     { name = "pydantic-ai-slim", marker = "extra == 'pydantic-ai'", specifier = ">=2.68.0,<3" },
     { name = "pyright", marker = "extra == 'lint'", specifier = ">=1.1.390" },
     { name = "pytest", marker = "extra == 'test'" },
